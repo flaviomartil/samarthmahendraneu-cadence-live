@@ -15,33 +15,43 @@ cadence-audio-tap --out <output.wav> [--meta <result.json>]
 - `--meta` receives a JSON result document; the same JSON is printed to
   stdout on success. Failures write `{"ok":false,"error":"..."}` to the meta
   file, print the error to stderr, and exit with code 1.
-- `--pid` targets a specific process; `--process` is an executable-name hint
-  used to resolve the PID when `--pid` is omitted (Ableton Live is preferred).
+- `--pid` targets a specific process. With no PID, the helper uses
+  `--process` to find a running executable. It looks for Ableton Live by default.
+- `--no-global` explicitly requires process isolation, which is also the default.
+- `--global-only` explicitly records the current default output device's system mix.
 
 ## Capture modes
 
 | Mode (meta `mode` field) | Meaning |
 |---|---|
 | `wasapi_process_loopback(pid=N)` | Per-process WASAPI loopback: only audio rendered by process `N` (and children) is captured. Requires Windows 10 build 20348 or later (Windows 11). Uses `ActivateAudioInterfaceAsync` with `AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK`. |
-| `wasapi_loopback(global_fallback,pid=N)` | Per-process activation failed; fell back to the default render endpoint, so the whole system mix is captured. Reported honestly in the meta so callers know the capture is not isolated. |
-| `wasapi_loopback(global)` | No PID resolved; whole system mix from the default render endpoint. |
-| `wasapi_loopback(global_only)` | `--global-only` was passed. |
+| `wasapi_loopback(global_only)` | Whole system mix from the default render endpoint, requested with `--global-only`. |
 
-Pass `--no-global` to make a failed per-process activation an error instead
-of falling back to the system mix. Streams are initialized in shared mode
-with `AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM` requesting 16-bit PCM stereo at
-44.1 kHz, and silent packets are written as zero samples, matching the WAV
-layout produced by the macOS helper.
+If process lookup or activation fails, the helper exits with an error without
+switching to system capture. Cadence's Live listening path accepts only verified
+process captures. The helper writes 16-bit stereo PCM WAVs at 44.1 kHz.
+Use a shared Windows audio output for the source application. Native ASIO and
+exclusive-mode routes may bypass the audio engine. [Microsoft documents the
+shared-mode requirement](https://learn.microsoft.com/en-us/windows/win32/coreaudio/loopback-recording).
 
 ## Build
 
 `cadence audio tap-install` compiles this file with MSVC (`cl.exe`) into
-`<storage>/bin/cadence-audio-tap.exe`. Building manually requires the Visual
-Studio Build Tools (C++ workload) from a Developer Command Prompt:
+`<storage>/bin/cadence-audio-tap.exe`. Building manually requires Visual
+Studio Build Tools (Desktop development with C++ and a current Windows SDK)
+and a Developer Command Prompt.
 
 ```bat
-cl /nologo /O2 /std:c++17 /EHsc main.cpp /Fe:cadence-audio-tap.exe ole32.lib
+cl /nologo /O2 /std:c++17 /EHsc main.cpp /Fe:cadence-audio-tap.exe ole32.lib Mmdevapi.lib
 ```
 
-No virtual audio drivers, WASAPI loopback-from-endpoint permissions are not
-required, and no elevated privileges are needed for loopback capture.
+The Windows CI job runs the installer and verifies that a missing process
+produces an error without writing a WAV. To verify playback isolation on a
+Windows machine, play distinct sounds in Live and a separate application
+through shared Windows audio outputs. Run the helper against Live's PID
+and check that `capture.json` reports `wasapi_process_loopback(pid=N)`
+and that `capture.wav` contains only Live.
+
+```bat
+cadence-audio-tap.exe --pid 1234 --duration 3 --out capture.wav --meta capture.json
+```

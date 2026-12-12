@@ -6,6 +6,9 @@ on:
   push:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   verify:
     name: Typecheck, Lint, Test, Package & Chaos
@@ -47,3 +50,59 @@ jobs:
       - name: Secret pattern scan
         run: |
           ! grep -rnE "sk-(proj|ant|or-v1)-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{30,}" src/ scripts/ docs/ .github/
+
+  windows-audio:
+    name: Build and smoke-test the Windows audio helper
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build CLI
+        run: npm run build
+
+      - name: Install WASAPI helper with MSVC
+        shell: cmd
+        run: |
+          call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\Common7\Tools\VsDevCmd.bat" -arch=amd64
+          if errorlevel 1 exit /b 1
+          set "CADENCE_STORAGE_DIR=%RUNNER_TEMP%\cadence-wasapi"
+          node dist/cli.mjs audio tap-install --json
+
+      - name: Verify a missing process fails without creating a WAV
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $storage = Join-Path $env:RUNNER_TEMP "cadence-wasapi"
+          $helper = Join-Path $storage "bin\cadence-audio-tap.exe"
+          $outputDir = Join-Path $storage "audição"
+          New-Item -ItemType Directory -Path $outputDir | Out-Null
+          foreach ($request in "default", "no-global") {
+            $out = Join-Path $outputDir "$request.wav"
+            $meta = Join-Path $outputDir "$request.json"
+            $tapArgs = @("--out", $out, "--meta", $meta, "--duration", "0.5", "--process", "cadence-ci-no-running-process-f709")
+            if ($request -eq "no-global") { $tapArgs += "--no-global" }
+
+            & $helper @tapArgs
+            if ($LASTEXITCODE -ne 1) {
+              throw "Expected exit code 1 for missing target with $request, received $LASTEXITCODE"
+            }
+            if (Test-Path -LiteralPath $out) { throw "Unexpected WAV for $request" }
+            $result = Get-Content -LiteralPath $meta -Raw -Encoding utf8 | ConvertFrom-Json
+            if ($result.ok -ne $false -or $result.error -notmatch "process not found") {
+              throw "Expected a missing-process error for $request"
+            }
+          }
+          exit 0

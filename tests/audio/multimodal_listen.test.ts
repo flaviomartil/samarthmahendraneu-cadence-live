@@ -324,6 +324,7 @@ test("startAudioTapHttpServer enforces auth & path containment inside storageDir
     storageDir: tmp,
     token,
     port: 0,
+    _platform: "darwin",
     _captureFn: async ({ outPath }) => {
       writeToneWav(outPath, 24000, 1, 0.5, 0.3);
       return { mode: "mock_tap" };
@@ -467,6 +468,7 @@ test("captureAbletonAudio solos tracks non-destructively, runs OSC autoplay/loop
       startBar: 9,
       bars: 2,
       soloTracks: ["Drums", "Bass"],
+      _platform: "darwin",
       _captureOverride: async ({ outPath }) => {
         soloDuringCapture = {
           Drums: drums.solo,
@@ -507,6 +509,7 @@ test("captureAbletonAudio solos tracks non-destructively, runs OSC autoplay/loop
           storageDir: tmp,
           source: "ableton_live",
           soloTracks: ["Drums"],
+          _platform: "darwin",
           _captureOverride: async () => {
             assert.equal(drums.solo, true);
             assert.equal(chords.solo, false);
@@ -681,7 +684,7 @@ test("Windows WASAPI tap paths, backend selection, and install detection mirror 
 test("buildWindowsTapArgs emits the shared --pid/--duration/--out/--meta CLI contract", () => {
   assert.deepEqual(
     buildWindowsTapArgs({ outPath: "cap.wav", durationSec: 8, processHint: "Live", pid: 4242, metaPath: "cap.wav.meta.json" }),
-    ["--out", "cap.wav", "--duration", "8", "--meta", "cap.wav.meta.json", "--pid", "4242", "--process", "Live"],
+    ["--out", "cap.wav", "--duration", "8", "--meta", "cap.wav.meta.json", "--pid", "4242", "--process", "Live", "--no-global"],
   );
   // pid 0 / absent and blank hints are omitted so the helper resolves the PID itself.
   assert.deepEqual(buildWindowsTapArgs({ outPath: "cap.wav", durationSec: 4, processHint: "  ", pid: 0 }), [
@@ -689,8 +692,9 @@ test("buildWindowsTapArgs emits the shared --pid/--duration/--out/--meta CLI con
     "cap.wav",
     "--duration",
     "4",
+    "--no-global",
   ]);
-  assert.deepEqual(buildWindowsTapArgs({ outPath: "cap.wav", durationSec: 2, pid: 7.9, noGlobal: true }), [
+  assert.deepEqual(buildWindowsTapArgs({ outPath: "cap.wav", durationSec: 2, pid: 7.9 }), [
     "--out",
     "cap.wav",
     "--duration",
@@ -699,17 +703,23 @@ test("buildWindowsTapArgs emits the shared --pid/--duration/--out/--meta CLI con
     "7",
     "--no-global",
   ]);
-  assert.ok(buildWindowsTapArgs({ outPath: "cap.wav", durationSec: 2, globalOnly: true }).includes("--global-only"));
+  assert.deepEqual(buildWindowsTapArgs({ outPath: "cap.wav", durationSec: 2, globalOnly: true }), [
+    "--out", "cap.wav", "--duration", "2", "--global-only",
+  ]);
 });
 
-test("resolveWindowsLivePidFromTasklist prefers exact Ableton Live.exe and ignores malformed rows", () => {
+test("resolveWindowsLivePidFromTasklist recognizes Live editions and skips Ableton helper processes", () => {
   const listing = [
-    '"Ableton Live Helper.exe","999","Console","1","12,000 K"',
-    '"Ableton Live.exe","4242","Console","1","500,000 K"',
+    '"Ableton Index.exe","999","Console","1","12,000 K"',
+    '"Ableton Plugin Scanner.exe","1111","Console","1","40,000 K"',
+    '"Ableton Live 12 Suite.exe","4242","Console","1","500,000 K"',
     '"chrome.exe","77","Console","1","1,000 K"',
   ].join("\r\n");
   assert.equal(resolveWindowsLivePidFromTasklist(listing), 4242);
-  assert.equal(resolveWindowsLivePidFromTasklist('"ableton live helper.exe","31337"\r\n'), 31337);
+  assert.equal(resolveWindowsLivePidFromTasklist(`${listing}\r\n"Ableton Live.exe","3333"`), 3333);
+  assert.equal(resolveWindowsLivePidFromTasklist('"Ableton Live 12 Beta.exe","1234"'), 1234);
+  assert.equal(resolveWindowsLivePidFromTasklist('"Ableton Live 12.1 Standard.exe","1234"'), 1234);
+  assert.equal(resolveWindowsLivePidFromTasklist('"Ableton Live Helper.exe","31337"\r\n"Ableton Index.exe","1111"'), null);
   assert.equal(resolveWindowsLivePidFromTasklist("INFO: No tasks are running which match the specified criteria."), null);
   assert.equal(resolveWindowsLivePidFromTasklist(""), null);
   assert.equal(resolveWindowsLivePidFromTasklist('"Ableton Live.exe","0"'), null);
@@ -726,22 +736,27 @@ test("installAudioTapHelper rejects unsupported platforms with macOS/Windows gui
   }
 });
 
-test("startAudioTapHttpServer forwards a validated pid to the capture hook", async () => {
+test("Windows tap server emits a verified process capture and discards unconfirmed output", async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cadence-win-tap-srv-"));
   const token = "cad_adm_test_tap_token_1234567890";
   const seen: Array<{ pid: number; processHint: string }> = [];
+  const captures: string[] = [];
   const srv = await startAudioTapHttpServer({
     storageDir: tmp,
     token,
     port: 0,
+    _platform: "win32",
     _captureFn: async ({ outPath, pid, processHint }) => {
       seen.push({ pid, processHint });
+      captures.push(outPath);
       writeToneWav(outPath, 24000, 1, 0.5, 0.3);
-      return { mode: `wasapi_process_loopback(pid=${pid})` };
+      if (pid === 4242) return { mode: "wasapi_process_loopback(pid=4242)" };
+      if (pid === 1234) return { mode: "wasapi_process_loopback(pid=1235)" };
+      return { mode: "wasapi_loopback(global_only)" };
     },
   });
   try {
-    const withPid = await fetch(`${srv.url}/capture`, {
+    const withPid = await fetch(`${srv.url}/capture/ableton-live`, {
       method: "POST",
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
       body: JSON.stringify({ durationSec: 1, pid: 4242, processHint: "Live" }),
@@ -755,15 +770,51 @@ test("startAudioTapHttpServer forwards a validated pid to the capture hook", asy
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
       body: JSON.stringify({ durationSec: 1, pid: -5 }),
     });
-    assert.equal(badPid.status, 200);
-    await badPid.json();
+    assert.equal(badPid.status, 400);
+    assert.match(((await badPid.json()) as { error: string }).error, /Could not verify Ableton-only/);
+
+    const wrongPid = await fetch(`${srv.url}/capture/ableton-live`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ durationSec: 1, pid: 1234 }),
+    });
+    assert.equal(wrongPid.status, 400);
+    assert.match(((await wrongPid.json()) as { error: string }).error, /Could not verify Ableton-only/);
+    assert.deepEqual(captures.map((outPath) => fs.existsSync(outPath)), [true, false, false]);
 
     assert.deepEqual(seen, [
       { pid: 4242, processHint: "Live" },
       { pid: 0, processHint: "Live" },
+      { pid: 1234, processHint: "Live" },
     ]);
   } finally {
     await srv.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("Windows Live listening rejects missing or global capture mode before audio analysis", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cadence-win-listen-"));
+  try {
+    const host = createDemoLiveHost(tmp);
+    const capture = (mode?: string) => captureAbletonAudio({
+      host,
+      storageDir: tmp,
+      source: "ableton_live",
+      durationSec: 1,
+      _platform: "win32",
+      _captureOverride: async ({ outPath }) => {
+        writeToneWav(outPath, 24000, 1, 0.5);
+        return { mode };
+      },
+    });
+    await assert.rejects(capture(), /Could not verify Ableton-only/);
+    await assert.rejects(capture("wasapi_loopback(global_only)"), /Could not verify Ableton-only/);
+    assert.deepEqual(fs.readdirSync(getWindowsAudioTapPaths(tmp).capturesDir), []);
+    const isolated = await capture("wasapi_process_loopback(pid=4242)");
+    assert.equal(isolated.captureMode, "wasapi_process_loopback(pid=4242)");
+    assert.equal(isolated.prepared.isSilent, false);
+  } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
@@ -786,10 +837,11 @@ test("Windows WASAPI sidecar source implements the shared tap CLI contract", () 
     "AUDCLNT_STREAMFLAGS_LOOPBACK",
     "AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM",
     "wasapi_process_loopback(pid=",
-    "wasapi_loopback(global_fallback,pid=",
+    "wasapi_loopback(global_only)",
   ]) {
     assert.ok(src.includes(needle), `main.cpp must contain ${needle}`);
   }
+  assert.match(src, /mmdevapi\.lib/i);
 
   const readmePath = path.resolve(process.cwd(), "sidecar", "cadence-audio-tap-windows", "README.md");
   assert.ok(fs.existsSync(readmePath), "sidecar/cadence-audio-tap-windows/README.md must exist");

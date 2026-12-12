@@ -634,7 +634,7 @@ async function main(): Promise<void> {
       console.log(JSON.stringify(res, null, 2));
     } else if (res.backend === "wasapi_loopback") {
       console.log(`Installed Windows WASAPI loopback helper -> ${res.binaryPath}`);
-      console.log("Note: Per-process capture requires Windows 10 build 20348+; on older builds the helper falls back to system-mix loopback (reported in its meta mode).");
+      console.log("Ableton-only capture requires Windows build 20348 or later. It returns an error if Live's audio cannot be isolated.");
     } else {
       console.log(`Installed macOS CoreAudio Tap helper -> ${res.appDir}`);
       console.log("Note: On first capture, grant macOS System Settings -> Privacy & Security -> Screen & System Audio Recording access if prompted.");
@@ -709,6 +709,7 @@ async function main(): Promise<void> {
 
       const out = {
         captureSource: cap.captureSource,
+        ...(cap.captureMode ? { captureMode: cap.captureMode } : {}),
         wavPath: cap.wavPath,
         dsp: cap.dsp ? { lufsIntegrated: cap.dsp.lufsIntegrated, truePeakDbtp: cap.dsp.truePeakDbtp, summary: cap.dsp.summary } : null,
         audioMeta: {
@@ -725,7 +726,8 @@ async function main(): Promise<void> {
       if (asJson) {
         console.log(JSON.stringify(out, null, 2));
       } else {
-        console.log(`Captured (${cap.captureSource}): ${cap.wavPath} [${cap.prepared.durationSec}s, peak=${cap.prepared.peakDb}dB, rms=${cap.prepared.rmsDb}dB]`);
+        const source = cap.captureMode ? `${cap.captureSource}, ${cap.captureMode}` : cap.captureSource;
+        console.log(`Captured (${source}): ${cap.wavPath} [${cap.prepared.durationSec}s, peak=${cap.prepared.peakDb}dB, rms=${cap.prepared.rmsDb}dB]`);
         if (cap.dsp) console.log(cap.dsp.summary);
         if (cap.warning) console.log(`WARNING: ${cap.warning}`);
         if (critique) console.log(`\n${config.model} Audio Critique:\n${critique}`);

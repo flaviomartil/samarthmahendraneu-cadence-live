@@ -10,10 +10,8 @@
 //   1. Per-process loopback (Windows 10 build 20348+ / Windows 11) via
 //      ActivateAudioInterfaceAsync with AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK.
 //      Only audio rendered by the target process tree (Ableton Live) is captured.
-//   2. Fallback: classic WASAPI loopback on the default render endpoint captures
-//      the whole system mix. This is recorded honestly in the meta "mode" field
-//      as wasapi_loopback(global_fallback,...) so callers never mistake it for
-//      per-process audio. --no-global disables this fallback.
+//   2. Explicit --global-only captures the system mix on the default render
+//      endpoint and reports wasapi_loopback(global_only) in the result.
 //
 // The stream is initialized in shared mode with AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM
 // requesting 16-bit PCM stereo at 44.1 kHz, so packets are written to the WAV
@@ -24,6 +22,8 @@
 #endif
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <objidl.h>
+#include <propidl.h>
 #include <tlhelp32.h>
 #include <mmreg.h>
 #include <mmdeviceapi.h>
@@ -31,27 +31,37 @@
 #include <audioclientactivationparams.h>
 
 #include <algorithm>
-#include <cctype>
+#include <cerrno>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
-#include <cstdlib>
 #include <cstring>
+#include <cwchar>
+#include <cwctype>
+#include <regex>
 #include <string>
 #include <vector>
 
 #pragma comment(lib, "ole32.lib")
-
-#ifndef VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK
-#define VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK L"\\\\?\\SWD#MMDEVAPI#{0.0.0.00000000}.{00000000-0000-0000-0000-000000000000}"
-#endif
+#pragma comment(lib, "mmdevapi.lib")
 
 namespace {
 
-// MARK: - Small helpers
-
-std::string toLower(std::string s) {
-  std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+std::wstring toLower(std::wstring s) {
+  std::transform(s.begin(), s.end(), s.begin(), [](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
   return s;
+}
+
+std::string toUtf8(const std::wstring& value) {
+  if (value.empty()) return {};
+  const int wideLength = static_cast<int>(value.size());
+  const int size = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, value.data(), wideLength, nullptr, 0, nullptr, nullptr);
+  if (size <= 0) return {};
+  std::string utf8(size, '\0');
+  if (!WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, value.data(), wideLength, utf8.data(), size, nullptr, nullptr)) {
+    return {};
+  }
+  return utf8;
 }
 
 std::string jsonEscape(const std::string& s) {
@@ -77,35 +87,36 @@ std::string jsonEscape(const std::string& s) {
   return out;
 }
 
-std::string trimCopy(const std::string& s) {
-  const auto begin = s.find_first_not_of(" \t\r\n");
-  if (begin == std::string::npos) return "";
-  const auto end = s.find_last_not_of(" \t\r\n");
-  return s.substr(begin, end - begin + 1);
-}
-
 // MARK: - 16-bit PCM WAV writer (placeholder header, patched on close)
 
 class WavFileWriter {
  public:
-  explicit WavFileWriter(const std::string& path) : path_(path) {}
-  ~WavFileWriter() { Close(); }
+  explicit WavFileWriter(const std::wstring& path) : path_(path) {}
+  ~WavFileWriter() {
+    if (file_ != nullptr) {
+      std::fclose(file_);
+      _wremove(path_.c_str());
+    }
+  }
 
   bool Open() {
-    if (fopen_s(&file_, path_.c_str(), "wb") != 0 || file_ == nullptr) return false;
+    if (_wfopen_s(&file_, path_.c_str(), L"wb") != 0 || file_ == nullptr) return false;
     const uint8_t header[44] = {};
     return std::fwrite(header, 1, sizeof(header), file_) == sizeof(header);
   }
 
+  bool Empty() const { return dataBytes_ == 0; }
+
   bool Append(const void* data, size_t bytes) {
-    if (file_ == nullptr || bytes == 0) return true;
+    if (file_ == nullptr) return false;
+    if (bytes == 0) return true;
     const size_t written = std::fwrite(data, 1, bytes, file_);
     dataBytes_ += static_cast<uint32_t>(written);
     return written == bytes;
   }
 
-  void Close() {
-    if (file_ == nullptr) return;
+  bool Finish() {
+    if (file_ == nullptr) return false;
     const uint32_t sampleRate = 44100;
     const uint16_t channels = 2;
     const uint16_t bitsPerSample = 16;
@@ -128,55 +139,55 @@ class WavFileWriter {
     std::memcpy(header + 34, &bitsPerSample, 2);
     std::memcpy(header + 36, "data", 4);
     std::memcpy(header + 40, &dataBytes_, 4);
-    std::fseek(file_, 0, SEEK_SET);
-    std::fwrite(header, 1, sizeof(header), file_);
-    std::fclose(file_);
+    const bool wroteHeader =
+        std::fseek(file_, 0, SEEK_SET) == 0 && std::fwrite(header, 1, sizeof(header), file_) == sizeof(header);
+    const bool closed = std::fclose(file_) == 0;
     file_ = nullptr;
+    if (!wroteHeader || !closed) _wremove(path_.c_str());
+    return wroteHeader && closed;
   }
 
  private:
-  std::string path_;
+  std::wstring path_;
   FILE* file_ = nullptr;
   uint32_t dataBytes_ = 0;
 };
 
-// MARK: - Process discovery (Toolhelp snapshot, mirrors the macOS hint search)
+// MARK: - Process discovery
 
-DWORD ResolvePidFromProcessHint(const std::string& hint) {
-  const std::string needle = toLower(trimCopy(hint));
+bool IsLiveExecutable(const std::wstring& name) {
+  static const std::wregex executable(LR"(ableton live(?: [0-9]+(?:\.[0-9]+)*(?: (?:suite|standard|intro|lite))?(?: beta)?)?\.exe)");
+  return std::regex_match(name, executable);
+}
+
+DWORD ResolvePidFromProcessHint(const std::wstring& hint) {
+  const std::wstring needle = toLower(hint);
+  const bool targetLive = needle == L"live" || needle == L"ableton live" || needle == L"ableton live.exe";
+  DWORD matchedPid = 0;
   HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
   if (snapshot == INVALID_HANDLE_VALUE) return 0;
 
-  DWORD bestExact = 0;
-  DWORD bestAbleton = 0;
-  DWORD bestHint = 0;
   PROCESSENTRY32W entry = {};
   entry.dwSize = sizeof(entry);
   if (Process32FirstW(snapshot, &entry)) {
     do {
-      std::string exe;
-      for (const wchar_t* p = entry.szExeFile; *p != L'\0'; ++p) {
-        exe += (*p >= 0 && *p < 128) ? static_cast<char>(*p) : '?';
+      const std::wstring name = toLower(entry.szExeFile);
+      if (targetLive ? name == L"ableton live.exe" : name == needle) {
+        matchedPid = entry.th32ProcessID;
+        break;
       }
-      const std::string lower = toLower(exe);
-      if (lower == "ableton live.exe" && bestExact == 0) {
-        bestExact = entry.th32ProcessID;
-      } else if (lower.find("ableton") != std::string::npos && bestAbleton == 0) {
-        bestAbleton = entry.th32ProcessID;
-      } else if (!needle.empty() && lower.find(needle) != std::string::npos && bestHint == 0) {
-        bestHint = entry.th32ProcessID;
+      if (matchedPid == 0 && (targetLive ? IsLiveExecutable(name) : name == needle + L".exe")) {
+        matchedPid = entry.th32ProcessID;
       }
     } while (Process32NextW(snapshot, &entry));
   }
   CloseHandle(snapshot);
-  if (bestExact != 0) return bestExact;
-  if (bestAbleton != 0) return bestAbleton;
-  return bestHint;
+  return matchedPid;
 }
 
 // MARK: - Per-process loopback activation (Windows 10 build 20348+)
 
-class ActivationHandler final : public IActivateAudioInterfaceCompletionHandler {
+class ActivationHandler final : public IActivateAudioInterfaceCompletionHandler, public IAgileObject {
  public:
   ActivationHandler() : done_(CreateEventW(nullptr, FALSE, FALSE, nullptr)) {}
 
@@ -188,14 +199,17 @@ class ActivationHandler final : public IActivateAudioInterfaceCompletionHandler 
 
   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override {
     if (ppv == nullptr) return E_POINTER;
-    if (IsEqualIID(riid, IID_IUnknown) ||
+    if (IsEqualIID(riid, __uuidof(IUnknown)) ||
         IsEqualIID(riid, __uuidof(IActivateAudioInterfaceCompletionHandler))) {
       *ppv = static_cast<IActivateAudioInterfaceCompletionHandler*>(this);
-      AddRef();
-      return S_OK;
+    } else if (IsEqualIID(riid, __uuidof(IAgileObject))) {
+      *ppv = static_cast<IAgileObject*>(this);
+    } else {
+      *ppv = nullptr;
+      return E_NOINTERFACE;
     }
-    *ppv = nullptr;
-    return E_NOINTERFACE;
+    AddRef();
+    return S_OK;
   }
 
   ULONG STDMETHODCALLTYPE AddRef() override { return static_cast<ULONG>(InterlockedIncrement(&refCount_)); }
@@ -244,25 +258,33 @@ IAudioClient* ActivateProcessLoopbackClient(DWORD pid, HRESULT* errorOut) {
   activateParams.blob.pBlobData = reinterpret_cast<BYTE*>(&params);
 
   ActivationHandler* handler = new ActivationHandler();
+  if (handler->DoneEvent() == nullptr) {
+    *errorOut = HRESULT_FROM_WIN32(GetLastError());
+    handler->Release();
+    return nullptr;
+  }
+
   IActivateAudioInterfaceAsyncOperation* operation = nullptr;
   HRESULT hr = ActivateAudioInterfaceAsync(VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, __uuidof(IAudioClient),
                                            &activateParams, handler, &operation);
-  if (operation != nullptr) operation->Release();
   if (FAILED(hr)) {
+    if (operation != nullptr) operation->Release();
     handler->Release();
     *errorOut = hr;
     return nullptr;
   }
   const DWORD wait = WaitForSingleObject(handler->DoneEvent(), 10000);
   if (wait != WAIT_OBJECT_0) {
+    *errorOut = HRESULT_FROM_WIN32(wait == WAIT_FAILED ? GetLastError() : ERROR_TIMEOUT);
+    if (operation != nullptr) operation->Release();
     handler->Release();
-    *errorOut = HRESULT_FROM_WIN32(ERROR_TIMEOUT);
     return nullptr;
   }
   *errorOut = handler->Result();
   IAudioClient* client = handler->Client();
   // Client() borrowed the handler-owned reference; keep it alive past Release().
   if (client != nullptr) client->AddRef();
+  if (operation != nullptr) operation->Release();
   handler->Release();
   if (FAILED(*errorOut)) {
     if (client != nullptr) client->Release();
@@ -300,7 +322,7 @@ struct CaptureResult {
   uint16_t channels = 2;
 };
 
-bool RecordWithClient(IAudioClient* client, const std::string& outPath, double durationSec, CaptureResult* result,
+bool RecordWithClient(IAudioClient* client, const std::wstring& outPath, double durationSec, CaptureResult* result,
                       std::string* error) {
   WAVEFORMATEX format = {};
   format.wFormatTag = WAVE_FORMAT_PCM;
@@ -347,7 +369,7 @@ bool RecordWithClient(IAudioClient* client, const std::string& outPath, double d
   if (!writer.Open()) {
     captureClient->Release();
     CloseHandle(sampleReady);
-    *error = "failed to open output WAV for writing: " + outPath;
+    *error = "failed to open output WAV for writing: " + toUtf8(outPath);
     return false;
   }
 
@@ -356,7 +378,6 @@ bool RecordWithClient(IAudioClient* client, const std::string& outPath, double d
 
   hr = client->Start();
   if (FAILED(hr)) {
-    writer.Close();
     captureClient->Release();
     CloseHandle(sampleReady);
     *error = "IAudioClient::Start failed";
@@ -375,8 +396,19 @@ bool RecordWithClient(IAudioClient* client, const std::string& outPath, double d
       ok = false;
       break;
     }
-    UINT32 packetFrames = 0;
-    while (SUCCEEDED(captureClient->GetNextPacketSize(&packetFrames)) && packetFrames > 0) {
+    while (true) {
+      UINT32 packetFrames = 0;
+      hr = captureClient->GetNextPacketSize(&packetFrames);
+      if (FAILED(hr)) {
+        char buf[96];
+        std::snprintf(buf, sizeof(buf), "IAudioCaptureClient::GetNextPacketSize failed (HRESULT 0x%08lx)",
+                      static_cast<unsigned long>(hr));
+        *error = buf;
+        ok = false;
+        break;
+      }
+      if (packetFrames == 0) break;
+
       BYTE* data = nullptr;
       UINT32 frames = 0;
       DWORD flags = 0;
@@ -387,75 +419,106 @@ bool RecordWithClient(IAudioClient* client, const std::string& outPath, double d
         break;
       }
       const size_t bytes = static_cast<size_t>(frames) * format.nBlockAlign;
+      bool written;
       if ((flags & AUDCLNT_BUFFERFLAGS_SILENT) != 0 || data == nullptr) {
         const std::vector<uint8_t> silence(bytes, 0);
-        if (!silence.empty()) writer.Append(silence.data(), silence.size());
-      } else if (!writer.Append(data, bytes)) {
-        *error = "failed writing captured audio to WAV";
-        captureClient->ReleaseBuffer(frames);
+        written = writer.Append(silence.data(), silence.size());
+      } else {
+        written = writer.Append(data, bytes);
+      }
+      const HRESULT released = captureClient->ReleaseBuffer(frames);
+      if (!written || FAILED(released)) {
+        *error = !written ? "failed writing captured audio to WAV" : "IAudioCaptureClient::ReleaseBuffer failed";
         ok = false;
         break;
       }
-      captureClient->ReleaseBuffer(frames);
     }
     if (!ok) break;
   }
 
   client->Stop();
-  writer.Close();
   captureClient->Release();
   CloseHandle(sampleReady);
-  return ok;
+  if (!ok) return false;
+
+  // An idle endpoint or process can produce no packets at all. Return playable
+  // silence so the normal near-silent capture guidance remains available.
+  if (writer.Empty()) {
+    const size_t frames = static_cast<size_t>(durationSec * format.nSamplesPerSec);
+    const std::vector<uint8_t> silence(frames * format.nBlockAlign, 0);
+    if (!writer.Append(silence.data(), silence.size())) {
+      *error = "failed writing silent audio to WAV";
+      return false;
+    }
+  }
+  if (!writer.Finish()) {
+    *error = "failed finalizing captured WAV";
+    return false;
+  }
+  return true;
 }
 
 struct Options {
-  std::string out;
-  std::string meta;
+  std::wstring out;
+  std::wstring meta;
   double durationSec = 8.0;
   DWORD pid = 0;
-  std::string processHint = "Live";
-  bool globalFallback = true;
+  std::wstring processHint = L"Live";
+  bool noGlobal = false;
   bool globalOnly = false;
+  bool help = false;
+  bool invalid = false;
 };
 
-Options ParseArgs(int argc, char** argv, bool* help) {
+Options ParseArgs(int argc, wchar_t** argv) {
   Options opts;
-  *help = false;
   for (int i = 1; i < argc; ++i) {
-    const std::string arg = argv[i];
-    auto nextValue = [&](const char* flag) -> std::string {
-      if (i + 1 < argc) {
-        ++i;
-        return argv[i];
-      }
-      std::fprintf(stderr, "Missing value for %s\n", flag);
-      return "";
+    const std::wstring arg = argv[i];
+    auto nextValue = [&]() -> std::wstring {
+      if (i + 1 < argc) return argv[++i];
+      opts.invalid = true;
+      return L"";
     };
-    if (arg == "--help" || arg == "-h") {
-      *help = true;
-    } else if (arg == "--out") {
-      opts.out = nextValue("--out");
-    } else if (arg == "--meta") {
-      opts.meta = nextValue("--meta");
-    } else if (arg == "--duration") {
-      opts.durationSec = std::strtod(nextValue("--duration").c_str(), nullptr);
-    } else if (arg == "--pid") {
-      opts.pid = static_cast<DWORD>(std::strtoul(nextValue("--pid").c_str(), nullptr, 10));
-    } else if (arg == "--process") {
-      opts.processHint = nextValue("--process");
-    } else if (arg == "--no-global") {
-      opts.globalFallback = false;
-    } else if (arg == "--global-only") {
+    if (arg == L"--help" || arg == L"-h") {
+      opts.help = true;
+    } else if (arg == L"--out") {
+      opts.out = nextValue();
+    } else if (arg == L"--meta") {
+      opts.meta = nextValue();
+    } else if (arg == L"--duration") {
+      const std::wstring value = nextValue();
+      wchar_t* end = nullptr;
+      opts.durationSec = std::wcstod(value.c_str(), &end);
+      if (value.empty() || *end != L'\0' || !std::isfinite(opts.durationSec) || opts.durationSec <= 0) opts.invalid = true;
+    } else if (arg == L"--pid") {
+      const std::wstring value = nextValue();
+      wchar_t* end = nullptr;
+      errno = 0;
+      const unsigned long parsed = std::wcstoul(value.c_str(), &end, 10);
+      if (value.empty() || value[0] < L'0' || value[0] > L'9' || *end != L'\0' ||
+          errno == ERANGE || parsed == 0 || parsed > MAXDWORD) {
+        opts.invalid = true;
+      } else {
+        opts.pid = static_cast<DWORD>(parsed);
+      }
+    } else if (arg == L"--process") {
+      opts.processHint = nextValue();
+      if (opts.processHint.empty()) opts.invalid = true;
+    } else if (arg == L"--no-global") {
+      opts.noGlobal = true;
+    } else if (arg == L"--global-only") {
       opts.globalOnly = true;
+    } else {
+      opts.invalid = true;
     }
   }
   return opts;
 }
 
-void WriteMeta(const std::string& path, const std::string& json) {
+void WriteMeta(const std::wstring& path, const std::string& json) {
   if (path.empty()) return;
   FILE* f = nullptr;
-  if (fopen_s(&f, path.c_str(), "wb") == 0 && f != nullptr) {
+  if (_wfopen_s(&f, path.c_str(), L"wb") == 0 && f != nullptr) {
     std::fwrite(json.data(), 1, json.size(), f);
     std::fclose(f);
   }
@@ -467,67 +530,54 @@ const char* kUsage =
 
 }  // namespace
 
-int main(int argc, char** argv) {
-  bool help = false;
-  const Options opts = ParseArgs(argc, argv, &help);
-  if (help) {
+int wmain(int argc, wchar_t** argv) {
+  const Options opts = ParseArgs(argc, argv);
+  if (opts.help) {
     std::fputs(kUsage, stdout);
     return 0;
   }
-  if (opts.out.empty()) {
+  if (opts.invalid || opts.out.empty() || (opts.noGlobal && opts.globalOnly)) {
     std::fputs(kUsage, stderr);
     return 2;
   }
 
-  const double durationSec = std::max(0.5, std::min(30.0, opts.durationSec > 0 ? opts.durationSec : 8.0));
-
-  HRESULT hrCo = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-  const bool coInitialized = SUCCEEDED(hrCo) || hrCo == RPC_E_CHANGED_MODE;
-
+  const double durationSec = std::max(0.5, std::min(30.0, opts.durationSec));
+  const HRESULT hrCo = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
   std::string error;
   CaptureResult result;
   bool ok = false;
-
-  DWORD pid = opts.pid;
-  if (pid == 0 && !opts.globalOnly) {
-    pid = ResolvePidFromProcessHint(opts.processHint);
-  }
-
+  DWORD pid = 0;
   IAudioClient* client = nullptr;
   HRESULT activationError = S_OK;
-  if (!opts.globalOnly && pid != 0) {
-    client = ActivateProcessLoopbackClient(pid, &activationError);
-    if (client != nullptr) {
-      result.mode = "wasapi_process_loopback(pid=" + std::to_string(pid) + ")";
-    }
-  }
 
-  if (client == nullptr) {
-    if (!opts.globalOnly && pid != 0 && !opts.globalFallback) {
-      char buf[160];
-      std::snprintf(buf, sizeof(buf),
-                    "WASAPI per-process loopback failed for pid %lu (HRESULT 0x%08lx); "
-                    "requires Windows 10 build 20348+ and --no-global disables system-loopback fallback",
-                    static_cast<unsigned long>(pid), static_cast<unsigned long>(activationError));
+  if (FAILED(hrCo)) {
+    error = "Could not initialize COM for WASAPI loopback";
+  } else if (opts.globalOnly) {
+    client = ActivateGlobalLoopbackClient(&activationError);
+    if (client != nullptr) {
+      result.mode = "wasapi_loopback(global_only)";
+    } else {
+      char buf[128];
+      std::snprintf(buf, sizeof(buf), "WASAPI endpoint loopback activation failed (HRESULT 0x%08lx)",
+                    static_cast<unsigned long>(activationError));
       error = buf;
-    } else if (opts.globalOnly || pid == 0 || opts.globalFallback) {
-      HRESULT globalError = S_OK;
-      client = ActivateGlobalLoopbackClient(&globalError);
+    }
+  } else {
+    pid = opts.pid != 0 ? opts.pid : ResolvePidFromProcessHint(opts.processHint);
+    if (pid == 0) {
+      error = "Audio process not found (start Ableton Live or pass --pid)";
+    } else {
+      client = ActivateProcessLoopbackClient(pid, &activationError);
       if (client != nullptr) {
-        result.mode = opts.globalOnly ? "wasapi_loopback(global_only)"
-                                      : (pid != 0 ? "wasapi_loopback(global_fallback,pid=" + std::to_string(pid) + ")"
-                                                  : "wasapi_loopback(global)");
+        result.mode = "wasapi_process_loopback(pid=" + std::to_string(pid) + ")";
       } else {
         char buf[160];
-        std::snprintf(buf, sizeof(buf), "WASAPI loopback activation failed (HRESULT 0x%08lx)",
-                      static_cast<unsigned long>(globalError));
+        std::snprintf(buf, sizeof(buf),
+                      "WASAPI per-process loopback failed for pid %lu (HRESULT 0x%08lx); "
+                      "requires Windows 10 build 20348+",
+                      static_cast<unsigned long>(pid), static_cast<unsigned long>(activationError));
         error = buf;
-        if (pid != 0 && FAILED(activationError)) {
-          error += "; per-process activation also failed";
-        }
       }
-    } else {
-      error = "Ableton Live audio process not found (start Ableton Live or pass --pid / --global-only)";
     }
   }
 
@@ -538,13 +588,13 @@ int main(int argc, char** argv) {
     client->Release();
   }
 
-  if (coInitialized && hrCo != RPC_E_CHANGED_MODE) CoUninitialize();
+  if (SUCCEEDED(hrCo)) CoUninitialize();
 
   if (ok) {
     const std::string json = "{\"ok\":true,\"mode\":\"" + jsonEscape(result.mode) +
                              "\",\"sampleRate\":" + std::to_string(result.sampleRate) +
                              ",\"channels\":" + std::to_string(result.channels) + ",\"pid\":" +
-                             std::to_string(pid) + ",\"out\":\"" + jsonEscape(opts.out) + "\"}";
+                             std::to_string(pid) + ",\"out\":\"" + jsonEscape(toUtf8(opts.out)) + "\"}";
     WriteMeta(opts.meta, json);
     std::printf("%s\n", json.c_str());
     return 0;

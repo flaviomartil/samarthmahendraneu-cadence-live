@@ -1,6 +1,6 @@
 # Cadence v2.0 — Complete Installation & Live Listening Guide
 
-This guide walks you through installing **Cadence v2.0** inside **Ableton Live 12**, enabling the optional **`CadenceOSC`** Remote Script (for transport, stem soloing, Arrangement automation, and Browser/VST3 loading), and setting up **live multimodal audio listening** (`CadenceAudioTap.app`) on macOS so models like `gpt-6.3-astra` can actually hear and refine your mix.
+This guide walks you through installing **Cadence v2.0** inside **Ableton Live 12**, enabling the optional **`CadenceOSC`** Remote Script, and setting up live audio listening on macOS or Windows so audio-capable models can hear and refine your mix.
 
 ---
 
@@ -11,7 +11,7 @@ This guide walks you through installing **Cadence v2.0** inside **Ableton Live 1
 | **Ableton Live 12** | Required for the native `Extensions SDK 1.0.0-beta.0` plugin (`Cadence-2.0.0.ablx`). Live 11 users can only run offline CLI MIDI/DSP tools. |
 | **Node.js `>= 22.0.0`** | Required for `cadence` CLI, building from source, `CadenceOSC` install, and the local audio tap daemon. |
 | **macOS 14.2+ & Xcode CLI Tools (`swiftc`)** | Only needed if you want **live CoreAudio Process Tap listening** (`CadenceAudioTap.app`). Install with `xcode-select --install` if `swiftc` is missing. |
-| **Windows 10 build 20348+ (Windows 11) & Visual Studio Build Tools (`cl.exe`)** | Only needed if you want **live WASAPI loopback listening** on Windows (`cadence-audio-tap.exe`). Per-process capture needs build 20348+; the C++ workload is used by `tap-install` to compile the helper. |
+| **Windows 11 & Visual Studio Build Tools (`cl.exe`)** | For live WASAPI process loopback. Install the **Desktop development with C++** workload with a current Windows SDK to build the helper. The Windows process-loopback API requires build 20348 or later. |
 
 ---
 
@@ -47,13 +47,21 @@ This creates `Cadence-2.0.0.ablx` in the repo root. Drag and drop it into **Able
 
 ## Step 3 — Share Ableton's Storage Directory With the CLI
 
-Ableton Live stores Cadence's config, tokens, snapshots, library index, and audio captures inside its **Extensions Data** directory. Point your shell to that same folder so `cadence` CLI commands stay in sync with Live:
+Ableton Live stores Cadence's config, tokens, snapshots, library index, and audio captures inside its **Extensions Data** directory. Point your shell to that same folder so the CLI can share them.
+
+In macOS Terminal, run
 
 ```bash
 export CADENCE_STORAGE_DIR="$HOME/Library/Application Support/Ableton/Extensions Data/samarth-mahendra.cadence"
 ```
 
 *(Tip: Add that `export` line to your `~/.zshrc` so you never have to re-type it.)*
+
+In Windows PowerShell, run
+
+```powershell
+$env:CADENCE_STORAGE_DIR = Join-Path $env:APPDATA 'Ableton\Extensions Data\samarth-mahendra.cadence'
+```
 
 Verify everything is wired up:
 ```bash
@@ -90,13 +98,13 @@ Then inside **Ableton Live 12**:
 
 ## Step 5 — Enable Live Multimodal Audio Listening (macOS 14.2+ or Windows)
 
-Cadence captures live post-FX Master & soloed-stem audio directly from Ableton Live using the platform's native per-process tap: macOS **CoreAudio Tap** (`CadenceAudioTap.app`) on macOS 14.2+, or **WASAPI per-process loopback** (`cadence-audio-tap.exe`) on Windows 10 build 20348+ — no BlackHole/Loopback virtual drivers and no microphone bleed from other apps. Both helpers share the same CLI contract (`--pid`, `--duration`, `--out`, `--meta`) and the same `listen_to_audio(source="ableton_live")` loop.
+Cadence captures Live's post-FX Master or soloed tracks with CoreAudio Process Tap on macOS and WASAPI process loopback on Windows. Both backends use `listen_to_audio(source="ableton_live")`.
 
-1. Compile and install the helper app into Ableton's Extension Data folder:
+1. Install the helper from the extracted CLI archive or the built repository. On Windows, run this from Visual Studio Developer PowerShell with `CADENCE_STORAGE_DIR` set as in Step 3.
    ```bash
    node dist/cli.mjs audio tap-install
    ```
-2. Grant macOS audio capture permission on first run:
+2. On macOS, grant audio capture permission on first run:
    - Open **macOS System Settings → Privacy & Security → Screen & System Audio Recording**.
    - Scroll to **System Audio Recording Only** and enable **`CadenceAudioTap`**.
 3. Start the authenticated local tap helper if you are using **Web Studio (`/studio`)** or external **MCP clients** (Claude Desktop / Cursor):
@@ -105,9 +113,13 @@ Cadence captures live post-FX Master & soloed-stem audio directly from Ableton L
    ```
    *(Ableton's `ExtensionHost` sandbox restricts direct subprocess spawning, so `tap-serve` provides a Bearer-authenticated `127.0.0.1` loopback bridge. If you use `node dist/cli.mjs chat` in the terminal, it starts the tap server automatically.)*
 
-> **Windows Note:** On Windows, set `CADENCE_STORAGE_DIR` to `%APPDATA%\Ableton\Extensions Data\samarth-mahendra.cadence` (Step 3) so the CLI and Ableton share config and the `bin\cadence-audio-tap.exe` helper. `tap-install` compiles the WASAPI helper with MSVC (`cl.exe` from the Visual Studio Build Tools C++ workload, or run from a Developer Command Prompt). Per-process loopback (only Ableton Live's audio) requires Windows 10 build 20348+ / Windows 11; on older builds the helper falls back to capturing the default output device's system mix and reports this as `wasapi_loopback(global_fallback,...)` in its meta `mode`. No admin rights or virtual drivers are needed, and no macOS-style recording permission prompt applies. Live's audio must play through the default output device for loopback capture to hear it.
->
-> **Linux Note:** Live tap capture is macOS/Windows only. On Linux, you can still run full broadcast DSP (`LUFS`, True Peak, phase correlation, masking) and multimodal listening on any exported `.wav` bounce using `cadence audio analyze <file.wav>` or `listen_to_audio(source="file", file_path="...")`.
+**Windows.** `tap-install` builds `bin\cadence-audio-tap.exe` in the shared storage directory. If Live's process can't be found or WASAPI can't isolate it, the capture stops with an error. A successful `listen_to_audio` result includes `captureMode` with the Live PID. Whole-device capture is available only through the standalone helper's explicit `--global-only` flag.
+
+If Live uses native ASIO or an exclusive audio mode, its output may bypass the Windows audio engine. For capture, try a shared-mode output available in Live or export a WAV. [Microsoft's WASAPI loopback documentation](https://learn.microsoft.com/en-us/windows/win32/coreaudio/loopback-recording) explains the shared-mode requirement.
+
+After upgrading on Windows, run `audio tap-install` again and restart `audio tap-serve` or `chat` so Live uses the updated helper and daemon.
+
+**Linux.** For DSP and audio listening, use a WAV export with `cadence audio analyze <file.wav>` or `listen_to_audio(source="file", file_path="...")`.
 
 ---
 
@@ -161,7 +173,7 @@ cp dist/extension.cjs "$HOME/Library/Application Support/Ableton/Extensions/sama
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| `listen_to_audio` returns silence (`-96 dBFS`, `isSilent: true`) | Either Ableton's transport wasn't playing (`CadenceOSC` not active) or macOS blocked audio tap permission. | 1. Verify `CadenceOSC` is selected in **Live Settings → Link, Tempo & MIDI → Control Surface** (`node dist/cli.mjs sidecar ping`).<br>2. Enable **`CadenceAudioTap`** under **System Settings → Privacy & Security → Screen & System Audio Recording → System Audio Recording Only**. |
+| `listen_to_audio` returns silence (`-96 dBFS`, `isSilent: true`) | Live may be stopped or its output may be unavailable to the native capture helper. | Verify `CadenceOSC` with `node dist/cli.mjs sidecar ping`. On macOS, check **System Audio Recording Only** for **CadenceAudioTap**. On Windows, check that Live is playing through a shared Windows audio output. |
 | `OSC sidecar is disabled` in Web Studio | `oscEnabled` is still `false` in Ableton's `config.json`. | Export `CADENCE_STORAGE_DIR` (Step 3), run `node dist/cli.mjs config set --osc-enabled true`, and reload Live (or toggle `CadenceOSC` in Control Surface). |
 | `listen_to_audio` fails with `Use --allow-fs-write` | Ableton's `ExtensionHost` sandbox blocks direct filesystem/subprocess capture unless `tap-serve` is running. | Run `node dist/cli.mjs audio tap-serve` in a terminal tab (with `CADENCE_STORAGE_DIR` exported), or use `node dist/cli.mjs chat`. |
 | Web Studio prompts for Token or returns `401` | Loopback bridge requires your `cad_adm_*` (or `cad_ro_*`) Bearer token. | Copy the **Admin Token** from **Ableton → Right-click Track → Cadence: Settings & MCP Bridge** and paste it into Web Studio's Token dialog. |
