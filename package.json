@@ -11,6 +11,26 @@
     "cadence": "./dist/cli.mjs"
   },
   "license": "MIT",
+  "homepage": "https://samarthmahendraneu.github.io/cadence-live/",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/samarthmahendraneu/cadence-live.git"
+  },
+  "bugs": {
+    "url": "https://github.com/samarthmahendraneu/cadence-live/issues"
+  },
+  "keywords": [
+    "ableton",
+    "ableton-live-12",
+    "ableton-extensions",
+    "ai-music",
+    "audio-ai",
+    "daw",
+    "mcp",
+    "mcp-server",
+    "music-production",
+    "osc"
+  ],
   "scripts": {
     "typecheck": "tsc --noEmit",
     "lint": "tsx scripts/lint.ts",

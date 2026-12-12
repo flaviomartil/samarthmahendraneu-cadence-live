@@ -158,6 +158,9 @@ test("v2 Web Studio, REST chat/diff/AB/MIDI routes, and built cadence CLI v2 com
     assert.match(html, /Cadence Web Studio/);
     assert.match(html, /Live HUD/);
     assert.match(html, /Arrangement/);
+    assert.match(html, /connPopover/);
+    assert.match(html, /Ableton Live 12/);
+    assert.match(html, /checkConnectionHealth/);
     assert.equal(html.includes(cfg.bridgeAdminToken), false);
     assert.equal(html.includes(cfg.bridgeReadOnlyToken), false);
 

@@ -65,9 +65,16 @@ test("Loopback MCP (2025-03-26) + REST Bridge enforces auth, read-only scopes, C
     // 1. Health reports honest simulated status
     const health = await httpReq({ port, method: "GET", path: "/api/v1/health" });
     assert.equal(health.status, 200);
-    const healthJson = JSON.parse(health.raw.toString("utf8")) as { simulated: boolean; liveAttached: boolean };
+    const healthJson = JSON.parse(health.raw.toString("utf8")) as {
+      simulated: boolean;
+      liveAttached: boolean;
+      hostLabel: string;
+      tempo: number;
+    };
     assert.equal(healthJson.simulated, true);
     assert.equal(healthJson.liveAttached, false);
+    assert.equal(healthJson.hostLabel, "Demo Sandbox");
+    assert.equal(typeof healthJson.tempo, "number");
 
     // 2. Unauthenticated REST & MCP rejected with 401
     const unauth = await httpReq({ port, method: "GET", path: "/api/v1/tracks" });

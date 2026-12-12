@@ -1,0 +1,54 @@
+name: Model compatibility report
+description: Share live Ableton Live 12 test results for any AI provider or model
+title: "[Model Test]: <provider>/<model> - <Pass/Partial/Fail>"
+labels: ["model-compatibility", "testing"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Cadence v2.0 has been live-verified inside Ableton Live 12 Beta with **`gpt-6.2-sol`** and **`gpt-6.3-astra`** (including live audio listening). Community test reports for Claude, Gemini, OpenAI, OpenRouter, and Ollama help everyone know which models work reliably across all 59 MCP tools.
+  - type: dropdown
+    id: provider
+    attributes:
+      label: Provider
+      options:
+        - OpenAI / OpenAI-compatible
+        - Anthropic (Claude)
+        - Google Gemini
+        - OpenRouter
+        - Ollama (Local)
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: model_id
+    attributes:
+      label: Exact Model ID
+      placeholder: "e.g. claude-sonnet-4, gemini-2.5-pro, gpt-6.3-astra, qwen2.5:32b"
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: Overall Result
+      options:
+        - Pass (reliable tool calling + musical output)
+        - Partial (works with minor quirks)
+        - Fail (schema errors, loops, or broken tool calls)
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Live DAW checks
+      options:
+        - label: Loaded real sampled Drum Kits / Simpler samples (not basic Operator noise)
+        - label: Applied FX chains / device parameters cleanly without schema errors
+        - label: Live audio listening (listen_to_audio) worked end-to-end
+  - type: textarea
+    id: notes
+    attributes:
+      label: Prompt tested, latency & notes
+      description: Share your OS, Ableton Live version, prompt tested, and any error logs (redact keys/tokens).
+    validations:
+      required: true

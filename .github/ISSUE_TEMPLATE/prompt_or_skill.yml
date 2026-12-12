@@ -1,0 +1,24 @@
+name: Share a prompt or genre/artist skill pack
+description: Contribute a tested production prompt or Markdown skill pack for Cadence
+title: "[Skill / Prompt]: "
+labels: ["documentation", "good first issue"]
+body:
+  - type: input
+    id: genre
+    attributes:
+      label: Genre, artist style, or workflow
+      placeholder: "e.g. UK Garage, Techno, Neo-Soul, Mastering Audit"
+    validations:
+      required: true
+  - type: input
+    id: tempo_key
+    attributes:
+      label: Typical BPM & Key / Mode
+      placeholder: "e.g. 132 BPM, F minor"
+  - type: textarea
+    id: content
+    attributes:
+      label: Prompt or Skill Markdown
+      description: Paste your tested prompt or Markdown skill pack (suitable for docs/PROMPT_KIT.md or docs/skills/).
+    validations:
+      required: true

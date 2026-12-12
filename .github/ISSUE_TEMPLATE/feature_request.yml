@@ -1,0 +1,25 @@
+name: Feature request
+description: Propose a new DAW capability, MCP tool, FX chain, or UI workflow
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Producer / developer workflow problem
+      description: What are you trying to do in Ableton Live 12 that Cadence cannot do cleanly today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe the ideal UX, CLI/MCP tool, or DAW behavior.
+    validations:
+      required: true
+  - type: checkboxes
+    id: contribute
+    attributes:
+      label: Contribution interest
+      options:
+        - label: I would be interested in helping implement or test this in a PR

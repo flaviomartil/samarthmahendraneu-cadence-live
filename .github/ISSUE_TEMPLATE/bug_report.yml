@@ -1,0 +1,56 @@
+name: Bug report
+description: Report a bug in Ableton Live 12 extension, Web Studio, CLI, CadenceOSC, or audio capture
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Clear description of the bug and what you expected instead.
+    validations:
+      required: true
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Surface
+      options:
+        - Ableton Live 12 Extension (in-DAW)
+        - Web Studio (/studio)
+        - Terminal CLI / Chat (cadence chat)
+        - Loopback MCP (Claude / Cursor)
+        - CadenceOSC Remote Script
+        - macOS Audio Tap (CadenceAudioTap.app)
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating System
+      options:
+        - macOS (Apple Silicon)
+        - macOS (Intel)
+        - Windows 11
+        - Linux (CLI / Offline)
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Ableton Live, Cadence & Node versions
+      placeholder: "e.g. Live 12.4 Beta, Cadence 2.0.0, Node 24.10.0"
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: AI Provider & Model (if applicable)
+      placeholder: "e.g. openai / gpt-6.3-astra, anthropic / claude-sonnet-4, ollama / qwen2.5"
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce & logs
+      description: Paste steps, prompt used, or redacted error output (never include API keys or Bearer tokens).
+      render: text
+    validations:
+      required: true

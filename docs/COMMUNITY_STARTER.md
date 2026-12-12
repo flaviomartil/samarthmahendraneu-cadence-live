@@ -10,7 +10,7 @@ Because GitHub Discussions and Repository Pages settings live in GitHub's web UI
 2. Under **Build and deployment**:
    - Source: **Deploy from a branch**
    - Branch: **`main`** · Folder: **`/docs`**
-3. Save — GitHub will publish `docs/index.html` at `https://samarthmahendraneu.github.io/AI-Copilot-Extension-Ableton/`.
+3. Save — GitHub will publish `docs/index.html` at `https://samarthmahendraneu.github.io/cadence-live/`.
 
 ---
 
@@ -45,4 +45,4 @@ Enable **Settings → General → Features → Discussions**, then create these 
 3. **`[Good First Issue]: Verify Cadence .ablx & library scan paths on Windows 11 Ableton Live 12`** — Labels: `good first issue`, `help wanted`
    - Confirm `ExtensionHost`, `Core Library`, `C:\Program Files\Common Files\VST3`, and `Extensions Data` sync paths on Windows 11.
 4. **`[Good First Issue]: Add genre Skill Packs (Techno, House, R&B, Afroswing, DnB)`** — Labels: `good first issue`, `documentation`, `community`
-   - Contribute markdown packs via `.github/ISSUE_TEMPLATE/prompt_or_skill.md`.
+   - Contribute markdown packs via `.github/ISSUE_TEMPLATE/prompt_or_skill.yml`.

@@ -2,7 +2,7 @@
 
 Ready-to-paste prompts for **`/studio`**, **`cadence chat`**, or MCP clients (**Claude Desktop**, **Cursor**, **Claude Code**).
 
-> **Note:** End-to-end live Ableton Live 12 Beta generation for these prompts has been tested with **`gpt-6.2-sol`**. If you test them on Claude, Gemini, OpenAI, OpenRouter, or Ollama, please share your results using the [Model Compatibility Issue Template](../.github/ISSUE_TEMPLATE/model_compatibility.md).
+> **Note:** End-to-end live Ableton Live 12 Beta generation and audio listening for these prompts have been tested with **`gpt-6.2-sol`** and **`gpt-6.3-astra`**. If you test them on Claude, Gemini, OpenAI, OpenRouter, or Ollama, please share your results using the [Model Compatibility Issue Form](../.github/ISSUE_TEMPLATE/model_compatibility.yml).
 
 ---
 

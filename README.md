@@ -13,16 +13,20 @@
 [![Node 22+](https://img.shields.io/badge/Node-%3E%3D22.0.0-DCE0D5?style=flat-square&labelColor=161618)](package.json)
 [![MIT License](https://img.shields.io/badge/License-MIT-DCE0D5?style=flat-square&labelColor=161618)](LICENSE)
 
-[60-Second Install](#60-second-install) · [Full Install Guide](docs/INSTALL.md) · [Why Cadence?](#why-cadence) · [How It Compares](#how-cadence-compares) · [MCP & Client Matrix](#client--protocol-compatibility) · [Benchmarks & Chaos](#reproducible-benchmarks--fault-injection) · [Prompt Kit & Skills](#ecosystem-recipes-prompt-kit--artist-skills) · [Project Site](https://samarthmahendraneu.github.io/cadence-live/)
+[60-Second Install](#60-second-install) · [Full Install Guide](docs/INSTALL.md) · [Architecture](docs/ARCHITECTURE.md) · [Docs Index](docs/README.md) · [Good First Issues](https://github.com/samarthmahendraneu/cadence-live/labels/good%20first%20issue) · [Project Site](https://samarthmahendraneu.github.io/cadence-live/)
 
-<img src="docs/assets/cadence-hero.svg" alt="Cadence v2.0 Autonomous AI Production Studio for Ableton Live 12" width="880" />
+<a href="https://www.youtube.com/watch?v=6VTw7j2x1pc">
+  <img src="https://img.youtube.com/vi/6VTw7j2x1pc/maxresdefault.jpg" alt="Watch Cadence v2.0 Live Audio Listening Demo on YouTube" width="880" />
+</a>
+
+*Watch the live demo: [Cadence v2.0 + GPT 6.3 Astra listening to Ableton Live 12 and refining its own mix (YouTube)](https://www.youtube.com/watch?v=6VTw7j2x1pc)*
 
 </div>
 
 ---
 
 **Development, live-testing baseline, AI attribution & non-affiliation note.** The TypeScript core, DSP/MIDI engines, `cadence chat` CLI/TUI, Side-by-Side Web Studio, Loopback MCP bridge, `CadenceOSC` Python sidecar, macOS `CadenceAudioTap` Swift helper, tests, and documentation in this repository were developed with AI coding assistance under my direction and iterative live studio testing. Cadence is an independent open-source MIT project built for Ableton Live 12 Beta:
-- **Live model verification baseline:** End-to-end live Ableton Live 12 Beta sessions (sampled UK Drill, Reggaeton dembow, Neo-Soul, Fred Again.. UKG/stutter house, David Guetta Future Rave, Martin Garrix festival progressive house, and live audio listening + stem-solo mix refinement) have been tested live with **`gpt-6.2-sol`** and **`gpt-6.3-astra`** (including native multimodal audio listening). OpenAI, Anthropic, Gemini, OpenRouter, and Ollama adapters are implemented and pass automated unit/mock tests, but have not yet been verified live in-DAW. Please share your test results in [Model Compatibility Issues](.github/ISSUE_TEMPLATE/model_compatibility.md) or [Community Discussions](docs/COMMUNITY_STARTER.md).
+- **Live model verification baseline:** End-to-end live Ableton Live 12 Beta sessions (sampled UK Drill, Reggaeton dembow, Neo-Soul, Fred Again.. UKG/stutter house, David Guetta Future Rave, Martin Garrix festival progressive house, and live audio listening + stem-solo mix refinement) have been tested live with **`gpt-6.2-sol`** and **`gpt-6.3-astra`** (including native multimodal audio listening). OpenAI, Anthropic, Gemini, OpenRouter, and Ollama adapters are implemented and pass automated unit/mock tests, but have not yet been verified live in-DAW. Please share your test results in [Model Compatibility Issues](.github/ISSUE_TEMPLATE/model_compatibility.yml) or [Community Discussions](docs/COMMUNITY_STARTER.md).
 - **63 automated TypeScript unit, multimodal audio, DSP, library, OSC, Web Studio & integration tests** running on every PR ([`pull-request.yml`](.github/workflows/pull-request.yml)), plus a `vm.Script` sandbox check verifying Ableton's ExtensionHost loads `dist/extension.cjs` without `URL`/`TextEncoder` globals.
 - **External client verification** exercising real `curl`, `mcp-stdio` JSON-RPC subprocess calls, and packaged `Cadence-2.0.0.ablx` archive structure checks (`tests/external/external_clients.test.ts`).
 - **One-command benchmark & fault-injection suite** ([`scripts/bench_and_chaos.sh`](scripts/bench_and_chaos.sh)) measuring validator/DSP/critic/OSC/MCP throughput, p99 latency, abrupt socket drops, 429 burst protection, `SIGKILL` snapshot recovery, and malformed tool self-healing.
@@ -186,7 +190,7 @@ Measured locally on Apple Silicon macOS (Node `v24.10.0`) after the latest build
 
 ## Ecosystem Recipes, Prompt Kit & Artist Skills
 
-- **Installation & Troubleshooting:** **[Complete Installation & Live Listening Guide (`docs/INSTALL.md`)](docs/INSTALL.md)**
+- **Docs & Onboarding:** **[Documentation Index (`docs/README.md`)](docs/README.md)** · **[Complete Installation & Live Listening Guide (`docs/INSTALL.md`)](docs/INSTALL.md)** · **[Architecture & Contributor Map (`docs/ARCHITECTURE.md`)](docs/ARCHITECTURE.md)**
 - **Integration Guides ([`docs/recipes/`](docs/recipes/)):**
   - [Claude Desktop + MCP (`2025-03-26`)](docs/recipes/claude-desktop.md)
   - [Cursor & Claude Code (Admin & Read-Only Guest)](docs/recipes/cursor-and-claude-code.md)
@@ -241,6 +245,6 @@ bash scripts/bench_and_chaos.sh
 
 ## Contributing, Security & License
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup and pull request guidelines, [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) for community standards, and [SECURITY.md](SECURITY.md) for reporting vulnerabilities and reviewing Cadence's fail-closed security model.
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for development setup and pull request guidelines (browse open [`good first issues`](https://github.com/samarthmahendraneu/cadence-live/labels/good%20first%20issue)), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) for community standards, and [SECURITY.md](SECURITY.md) for reporting vulnerabilities and reviewing Cadence's fail-closed security model.
 
 Licensed under the [MIT License](LICENSE). Copyright (c) 2026 Samarth Mahendra.

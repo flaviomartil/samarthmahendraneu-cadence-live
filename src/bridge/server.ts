@@ -219,12 +219,14 @@ export class CadenceBridgeServer {
         version: CADENCE_VERSION,
         liveAttached: !this.host.isSimulated,
         simulated: this.host.isSimulated,
+        hostLabel: this.host.isSimulated ? "Demo Sandbox" : "Ableton Live 12",
         provider: this.config.provider,
         model: this.config.model,
         localCompact: this.config.localCompact,
         oscEnabled: this.config.oscEnabled,
         studioUrl: this.getUrl() ? `${this.getUrl()}/studio` : null,
         trackCount: this.host.song.tracks.length,
+        tempo: this.host.song.tempo,
       });
       return;
     }
