@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as http from "node:http";
 import type * as net from "node:net";
@@ -39,6 +40,7 @@ export interface ListenedRangeInfo {
 
 export interface CaptureAbletonAudioResult {
   captureSource: AudioCaptureSource;
+  captureMode?: string;
   wavPath: string;
   dsp: WavAnalysis | null;
   prepared: PreparedAudio;
@@ -61,10 +63,142 @@ export function getAudioTapPaths(storageDir: string): {
   };
 }
 
-export function isAudioTapInstalled(storageDir: string): boolean {
-  if (process.platform !== "darwin") return false;
-  const { binaryPath } = getAudioTapPaths(storageDir);
+export type AudioTapBackend = "coreaudio_process_tap" | "wasapi_loopback";
+
+export function audioTapBackendForPlatform(platform: string = process.platform): AudioTapBackend | null {
+  if (platform === "darwin") return "coreaudio_process_tap";
+  if (platform === "win32") return "wasapi_loopback";
+  return null;
+}
+
+export function getWindowsAudioTapPaths(storageDir: string): {
+  dir: string;
+  binaryPath: string;
+  capturesDir: string;
+} {
+  const dir = path.join(storageDir, "bin");
+  return {
+    dir,
+    binaryPath: path.join(dir, "cadence-audio-tap.exe"),
+    capturesDir: path.join(storageDir, "captures"),
+  };
+}
+
+/**
+ * Platform-native tap layout. On macOS `appDir` is the CadenceAudioTap.app
+ * bundle; on Windows it is the plain `bin/` directory holding
+ * cadence-audio-tap.exe (same field name keeps existing callers simple).
+ * Unsupported platforms fall back to the macOS layout so capturesDir stays
+ * stable for tests and offline tooling.
+ */
+export function getNativeAudioTapPaths(
+  storageDir: string,
+  platform: string = process.platform,
+): { backend: AudioTapBackend | null; appDir: string; binaryPath: string; plistPath?: string; capturesDir: string } {
+  const backend = audioTapBackendForPlatform(platform);
+  if (backend === "wasapi_loopback") {
+    const win = getWindowsAudioTapPaths(storageDir);
+    return { backend, appDir: win.dir, binaryPath: win.binaryPath, capturesDir: win.capturesDir };
+  }
+  const mac = getAudioTapPaths(storageDir);
+  return { backend, appDir: mac.appDir, binaryPath: mac.binaryPath, plistPath: mac.plistPath, capturesDir: mac.capturesDir };
+}
+
+export function isAudioTapInstalledForPlatform(storageDir: string, platform: string = process.platform): boolean {
+  if (audioTapBackendForPlatform(platform) === null) return false;
+  const { binaryPath } = getNativeAudioTapPaths(storageDir, platform);
   return fs.existsSync(binaryPath);
+}
+
+export function isAudioTapInstalled(storageDir: string, platform: string = process.platform): boolean {
+  return isAudioTapInstalledForPlatform(storageDir, platform);
+}
+
+export function audioTapInstallHint(platform: string = process.platform): string {
+  if (platform === "win32") {
+    return "on Windows (requires the Visual Studio Build Tools C++ workload; per-process capture needs Windows 10 build 20348+)";
+  }
+  if (platform === "darwin") return "on macOS 14.2+";
+  return "on macOS 14.2+ or Windows 10 build 20348+";
+}
+
+export function audioTapNotInstalledMessage(platform: string = process.platform): string {
+  if (platform === "win32") {
+    return "Cadence WASAPI loopback helper (cadence-audio-tap.exe) is not installed. Run `cadence audio tap-install` first.";
+  }
+  if (platform === "darwin") {
+    return "CadenceAudioTap.app is not installed. Run `cadence audio tap-install` first.";
+  }
+  return "Native audio tap helper is not installed on this platform. Run `cadence audio tap-install` on macOS 14.2+ or Windows 10 build 20348+ first.";
+}
+
+/** CLI args for the Windows WASAPI helper (same contract as the macOS tap). */
+export function buildWindowsTapArgs(opts: {
+  outPath: string;
+  durationSec: number;
+  processHint?: string;
+  pid?: number;
+  metaPath?: string;
+  globalOnly?: boolean;
+}): string[] {
+  const args = ["--out", opts.outPath, "--duration", String(opts.durationSec)];
+  if (opts.metaPath) args.push("--meta", opts.metaPath);
+  if (opts.pid !== undefined && Number.isFinite(opts.pid) && opts.pid > 0) {
+    args.push("--pid", String(Math.trunc(opts.pid)));
+  }
+  if (opts.processHint && opts.processHint.trim()) args.push("--process", opts.processHint.trim());
+  args.push(opts.globalOnly ? "--global-only" : "--no-global");
+  return args;
+}
+
+/**
+ * Parse `tasklist /FO CSV` output and return the PID of Ableton Live.
+ * Prefer the unversioned executable over versioned editions of Live.
+ * Ignore other Ableton programs such as Index and Plugin Scanner.
+ */
+export function resolveWindowsLivePidFromTasklist(output: string): number | null {
+  let abletonPid: number | null = null;
+  for (const line of String(output ?? "").split(/\r?\n/)) {
+    const match = line.match(/"([^"]+)","(\d+)"/);
+    if (!match) continue;
+    const pid = Number.parseInt(match[2]!, 10);
+    if (!Number.isSafeInteger(pid) || pid <= 0 || pid > 0xffffffff) continue;
+    const image = match[1]!.toLowerCase();
+    if (image === "ableton live.exe") return pid;
+    if (abletonPid === null && /^ableton live \d+(?:\.\d+)*(?: (?:suite|standard|intro|lite))?(?: beta)?\.exe$/.test(image)) {
+      abletonPid = pid;
+    }
+  }
+  return abletonPid;
+}
+
+/** Best-effort discovery of the running Ableton Live PID on Windows. */
+export async function findWindowsLivePid(): Promise<number | null> {
+  if (process.platform !== "win32") return null;
+  try {
+    const { stdout } = await execFileAsync("tasklist.exe", ["/FO", "CSV", "/NH"], { timeout: 5_000 });
+    return resolveWindowsLivePidFromTasklist(stdout);
+  } catch (err) {
+    if (isSandboxPermissionError(err)) throw err;
+    return null;
+  }
+}
+
+async function requireWindowsLivePid(): Promise<number> {
+  const pid = await findWindowsLivePid();
+  if (pid === null) throw new Error("Ableton Live is not running or could not be identified. Start Live and retry per-process audio capture.");
+  return pid;
+}
+
+function requireWindowsLiveCaptureMode(mode: unknown, outPath: string, expectedPid?: number): string {
+  const match = typeof mode === "string" ? /^wasapi_process_loopback\(pid=([1-9]\d*)\)$/.exec(mode) : null;
+  const pid = match ? Number(match[1]) : 0;
+  if (!pid || pid > 0xffffffff || (expectedPid !== undefined && pid !== expectedPid)) {
+    // A helper from an older installation may already have written a system mix.
+    fs.rmSync(outPath, { force: true });
+    throw new Error("Could not verify Ableton-only Windows audio capture. Start Live and reinstall the current audio tap helper with `cadence audio tap-install`.");
+  }
+  return mode as string;
 }
 
 function pruneOldCaptures(capturesDir: string, keep = 10): void {
@@ -86,20 +220,20 @@ function pruneOldCaptures(capturesDir: string, keep = 10): void {
   }
 }
 
-function findBundledAudioTapSource(): { swiftPath: string; plistPath: string } {
-  const candidates = [
-    path.resolve(process.cwd(), "sidecar", "cadence-audio-tap"),
+function bundledSidecarCandidateDirs(dirName: string): string[] {
+  return [
+    path.resolve(process.cwd(), "sidecar", dirName),
     ...(typeof __dirname === "string"
-      ? [
-          path.resolve(__dirname, "../../../sidecar/cadence-audio-tap"),
-          path.resolve(__dirname, "../sidecar/cadence-audio-tap"),
-        ]
+      ? [path.resolve(__dirname, `../../../sidecar/${dirName}`), path.resolve(__dirname, `../sidecar/${dirName}`)]
       : []),
     ...(process.argv[1]
-      ? [path.resolve(path.dirname(path.resolve(process.argv[1])), "../sidecar/cadence-audio-tap")]
+      ? [path.resolve(path.dirname(path.resolve(process.argv[1])), `../sidecar/${dirName}`)]
       : []),
   ];
-  for (const dir of candidates) {
+}
+
+function findBundledAudioTapSource(): { swiftPath: string; plistPath: string } {
+  for (const dir of bundledSidecarCandidateDirs("cadence-audio-tap")) {
     const swiftPath = path.join(dir, "main.swift");
     const plistPath = path.join(dir, "Info.plist");
     if (fs.existsSync(swiftPath) && fs.existsSync(plistPath)) {
@@ -111,13 +245,52 @@ function findBundledAudioTapSource(): { swiftPath: string; plistPath: string } {
   );
 }
 
+function findBundledWindowsAudioTapSource(): { cppPath: string } {
+  for (const dir of bundledSidecarCandidateDirs("cadence-audio-tap-windows")) {
+    const cppPath = path.join(dir, "main.cpp");
+    if (fs.existsSync(cppPath)) {
+      return { cppPath };
+    }
+  }
+  throw new Error(
+    "Bundled sidecar/cadence-audio-tap-windows/main.cpp not found. Run from the cadence-live repository root.",
+  );
+}
+
 export async function installAudioTapHelper(storageDir: string): Promise<{
   installed: true;
   appDir: string;
   binaryPath: string;
+  backend: AudioTapBackend;
 }> {
+  if (process.platform === "win32") {
+    const { cppPath } = findBundledWindowsAudioTapSource();
+    const { dir, binaryPath } = getWindowsAudioTapPaths(storageDir);
+    fs.mkdirSync(dir, { recursive: true });
+
+    const compileArgs = ["/nologo", "/O2", "/std:c++17", "/EHsc", cppPath, `/Fe:${binaryPath}`, "ole32.lib", "Mmdevapi.lib"];
+    let lastError: Error | null = null;
+    for (const compiler of ["cl.exe", "clang-cl.exe"]) {
+      try {
+        await execFileAsync(compiler, compileArgs, { cwd: dir, timeout: 120_000 });
+        lastError = null;
+        break;
+      } catch (err) {
+        lastError = err as Error;
+      }
+    }
+    if (lastError !== null) {
+      throw new Error(
+        `Failed to compile the WASAPI loopback helper with MSVC (requires the Visual Studio Build Tools C++ workload or a Developer Command Prompt with cl.exe on PATH): ${lastError.message}`,
+      );
+    }
+    return { installed: true, appDir: dir, binaryPath, backend: "wasapi_loopback" };
+  }
+
   if (process.platform !== "darwin") {
-    throw new Error("CoreAudio Process Tap is only supported on macOS 14.2+.");
+    throw new Error(
+      `Live audio tap capture is only supported on macOS 14.2+ (CoreAudio Process Tap) or Windows 10 build 20348+ (WASAPI loopback); this platform is ${process.platform}.`,
+    );
   }
 
   const { swiftPath, plistPath: srcPlist } = findBundledAudioTapSource();
@@ -144,7 +317,7 @@ export async function installAudioTapHelper(storageDir: string): Promise<{
     // Non-fatal if codesign is unavailable in minimal test environments
   }
 
-  return { installed: true, appDir, binaryPath };
+  return { installed: true, appDir, binaryPath, backend: "coreaudio_process_tap" };
 }
 
 function isSandboxPermissionError(err: unknown): boolean {
@@ -164,12 +337,31 @@ function isSandboxPermissionError(err: unknown): boolean {
  * than inheriting Ableton Live's or Terminal's responsible-process attribution.
  * Falls back cleanly to direct binary execution if LaunchServices is unavailable.
  */
+function readAndRemoveTapMeta(metaPath: string): { ok?: boolean; mode?: string; error?: string } | null {
+  let meta: { ok?: boolean; mode?: string; error?: string } | null = null;
+  if (fs.existsSync(metaPath)) {
+    try {
+      meta = JSON.parse(fs.readFileSync(metaPath, "utf8")) as { ok?: boolean; mode?: string; error?: string };
+    } catch {
+      // ignore malformed meta
+    } finally {
+      try {
+        fs.unlinkSync(metaPath);
+      } catch {
+        // ignore
+      }
+    }
+  }
+  return meta;
+}
+
 async function execAudioTap(opts: {
   appDir: string;
   binaryPath: string;
   outPath: string;
   durationSec: number;
   processHint: string;
+  pid?: number;
 }): Promise<{ mode?: string }> {
   const timeoutMs = (opts.durationSec + 12) * 1000;
   const metaPath = `${opts.outPath}.meta.json`;
@@ -196,20 +388,7 @@ async function execAudioTap(opts: {
         { timeout: timeoutMs },
       );
 
-      let meta: { ok?: boolean; mode?: string; error?: string } | null = null;
-      if (fs.existsSync(metaPath)) {
-        try {
-          meta = JSON.parse(fs.readFileSync(metaPath, "utf8")) as { ok?: boolean; mode?: string; error?: string };
-        } catch {
-          // ignore malformed meta
-        } finally {
-          try {
-            fs.unlinkSync(metaPath);
-          } catch {
-            // ignore
-          }
-        }
-      }
+      const meta = readAndRemoveTapMeta(metaPath);
 
       if (meta && meta.ok === false) {
         throw new Error(meta.error || "CadenceAudioTap failed");
@@ -232,11 +411,43 @@ async function execAudioTap(opts: {
     }
   }
 
-  const { stdout } = await execFileAsync(
-    opts.binaryPath,
-    ["--out", opts.outPath, "--duration", String(opts.durationSec), "--process", opts.processHint],
-    { timeout: timeoutMs },
-  );
+  const isWindowsHelper = process.platform === "win32" || opts.binaryPath.toLowerCase().endsWith(".exe");
+  const directArgs = isWindowsHelper
+    ? buildWindowsTapArgs({
+        outPath: opts.outPath,
+        durationSec: opts.durationSec,
+        processHint: opts.processHint,
+        pid: opts.pid,
+        metaPath,
+      })
+    : [
+        "--out",
+        opts.outPath,
+        "--meta",
+        metaPath,
+        "--duration",
+        String(opts.durationSec),
+        "--process",
+        opts.processHint,
+      ];
+
+  let stdout = "";
+  try {
+    const res = await execFileAsync(opts.binaryPath, directArgs, { timeout: timeoutMs });
+    stdout = res.stdout;
+  } catch (err) {
+    const meta = readAndRemoveTapMeta(metaPath);
+    if (meta?.ok === false && meta.error) {
+      throw new Error(meta.error);
+    }
+    throw err;
+  }
+
+  const meta = readAndRemoveTapMeta(metaPath);
+  if (meta?.ok === false) {
+    throw new Error(meta.error || "Audio tap helper failed");
+  }
+  if (meta?.mode) return { mode: meta.mode };
   try {
     const parsed = JSON.parse(stdout.trim()) as { mode?: string };
     return { mode: parsed.mode };
@@ -251,18 +462,22 @@ function requestLoopbackTapCapture(opts: {
   durationSec: number;
   outPath: string;
   processHint?: string;
+  pid?: number;
+  windowsLiveOnly?: boolean;
 }): Promise<{ wavPath: string; mode?: string }> {
   return new Promise((resolve, reject) => {
     const payload = JSON.stringify({
       durationSec: opts.durationSec,
       outPath: opts.outPath,
       processHint: opts.processHint ?? "Live",
+      ...(opts.pid !== undefined && Number.isFinite(opts.pid) && opts.pid > 0 ? { pid: Math.trunc(opts.pid) } : {}),
     });
     const req = http.request(
       {
         hostname: "127.0.0.1",
         port: opts.port,
-        path: "/capture",
+        // Old daemons only know /capture and may silently fall back to the system mix.
+        path: opts.windowsLiveOnly ? "/capture/ableton-live" : "/capture",
         method: "POST",
         headers: {
           Host: `127.0.0.1:${opts.port}`,
@@ -282,6 +497,10 @@ function requestLoopbackTapCapture(opts: {
             parsed = text ? (JSON.parse(text) as typeof parsed) : {};
           } catch {
             // handled below
+          }
+          if (opts.windowsLiveOnly && res.statusCode === 404) {
+            reject(new Error("The running audio tap server does not support Ableton-only capture. Restart `cadence audio tap-serve` or `cadence chat` with the current CLI."));
+            return;
           }
           if ((res.statusCode ?? 500) >= 400 || !parsed.ok || !parsed.wavPath) {
             reject(new Error(parsed.error || `Audio tap server HTTP ${res.statusCode}: ${text.slice(0, 200)}`));
@@ -310,10 +529,17 @@ export async function startAudioTapHttpServer(opts: {
   storageDir: string;
   token: string;
   port?: number;
+  _platform?: string;
   /** Test hook: override capture execution in unit tests */
-  _captureFn?: (req: { outPath: string; durationSec: number; processHint: string }) => Promise<{ mode?: string }>;
+  _captureFn?: (req: {
+    outPath: string;
+    durationSec: number;
+    processHint: string;
+    pid: number;
+  }) => Promise<{ mode?: string }>;
 }): Promise<AudioTapServerHandle> {
-  const { appDir, binaryPath, capturesDir } = getAudioTapPaths(opts.storageDir);
+  const platform = opts._platform ?? process.platform;
+  const { backend, appDir, binaryPath, capturesDir } = getNativeAudioTapPaths(opts.storageDir, platform);
   fs.mkdirSync(capturesDir, { recursive: true, mode: 0o700 });
 
   const server = http.createServer((req, res) => {
@@ -340,7 +566,7 @@ export async function startAudioTapHttpServer(opts: {
     const pathname = (req.url ?? "/").split("?")[0];
 
     if (method === "GET" && pathname === "/health") {
-      send(200, { ok: true, tapInstalled: isAudioTapInstalled(opts.storageDir) });
+      send(200, { ok: true, tapInstalled: isAudioTapInstalled(opts.storageDir, platform) });
       return;
     }
 
@@ -350,7 +576,7 @@ export async function startAudioTapHttpServer(opts: {
       return;
     }
 
-    if (method !== "POST" || pathname !== "/capture") {
+    if (method !== "POST" || (pathname !== "/capture" && !(pathname === "/capture/ableton-live" && backend === "wasapi_loopback"))) {
       send(404, { ok: false, error: "Not found" });
       return;
     }
@@ -373,38 +599,47 @@ export async function startAudioTapHttpServer(opts: {
             durationSec?: number;
             outPath?: string;
             processHint?: string;
+            pid?: number;
           };
           const durationSec = Math.max(1, Math.min(20, Number(body.durationSec ?? 8)));
           const processHint = typeof body.processHint === "string" && body.processHint.trim()
             ? body.processHint.trim()
             : "Live";
-          const defaultOut = path.join(capturesDir, `ableton_${Date.now()}.wav`);
+          const requestedPid = Number(body.pid);
+          const pid = Number.isSafeInteger(requestedPid) && requestedPid > 0 && requestedPid <= 0xffffffff ? requestedPid : 0;
+          const defaultOut = path.join(capturesDir, `ableton_${Date.now()}-${randomUUID()}.wav`);
           const targetOut = body.outPath
             ? assertPathInside(capturesDir, body.outPath)
             : defaultOut;
           fs.mkdirSync(path.dirname(targetOut), { recursive: true, mode: 0o700 });
 
-          let mode = "process_tap";
+          let mode: string | undefined;
+          let capturePid = pid || undefined;
           if (opts._captureFn) {
-            const r = await opts._captureFn({ outPath: targetOut, durationSec, processHint });
-            if (r.mode) mode = r.mode;
+            const r = await opts._captureFn({ outPath: targetOut, durationSec, processHint, pid });
+            mode = r.mode;
           } else {
             if (!fs.existsSync(binaryPath)) {
               send(400, {
                 ok: false,
-                error: "CadenceAudioTap.app is not installed. Run `cadence audio tap-install` first.",
+                error: audioTapNotInstalledMessage(platform),
               });
               return;
             }
+            if (backend === "wasapi_loopback") capturePid = await requireWindowsLivePid();
             const tapRes = await execAudioTap({
               appDir,
               binaryPath,
               outPath: targetOut,
               durationSec,
               processHint,
+              pid: capturePid,
             });
-            if (tapRes.mode) mode = tapRes.mode;
+            mode = tapRes.mode;
           }
+          mode = backend === "wasapi_loopback"
+            ? requireWindowsLiveCaptureMode(mode, targetOut, capturePid)
+            : mode ?? "process_tap";
 
           pruneOldCaptures(capturesDir, 10);
           send(200, { ok: true, wavPath: targetOut, mode });
@@ -634,20 +869,22 @@ export async function captureAbletonAudio(opts: {
   label?: string;
   bridgeAdminToken?: string;
   tapServerPort?: number;
-  /** Test hook to mock audio capture without spawning macOS CadenceAudioTap */
-  _captureOverride?: (req: { outPath: string; durationSec: number }) => Promise<void>;
+  /** Test hooks to exercise capture validation without running native helpers. */
+  _platform?: string;
+  _captureOverride?: (req: { outPath: string; durationSec: number }) => Promise<void | { mode?: string }>;
 }): Promise<CaptureAbletonAudioResult> {
+  const platform = opts._platform ?? process.platform;
   const reqSource = opts.source ?? "auto";
 
   let chosen: AudioCaptureSource;
   if (reqSource === "auto") {
     if (opts.filePath) chosen = "file";
     else if (opts.trackId) chosen = "audio_track";
-    else if (opts._captureOverride || isAudioTapInstalled(opts.storageDir)) chosen = "ableton_live";
+    else if (opts._captureOverride || isAudioTapInstalled(opts.storageDir, platform)) chosen = "ableton_live";
     else if (opts.host.song.tracks.some((t) => t.kind === "audio")) chosen = "audio_track";
     else {
       throw new Error(
-        "No audio source ready: run `cadence audio tap-install` on macOS 14.2+ to capture Ableton Live's Master output directly, or pass `track_id` (Audio track) / `file_path` (.wav/.mp3).",
+        `No audio source ready: run \`cadence audio tap-install\` ${audioTapInstallHint(platform)} to capture Ableton Live's Master output directly, or pass \`track_id\` (Audio track) / \`file_path\` (.wav/.mp3).`,
       );
     }
   } else {
@@ -670,6 +907,7 @@ export async function captureAbletonAudio(opts: {
   const durationSec = win.durationSec;
 
   let capturedPath = "";
+  let captureMode: string | undefined;
   let autoTransport: "osc_autoplay" | "manual" = "manual";
   let oscConnected = false;
 
@@ -696,14 +934,13 @@ export async function captureAbletonAudio(opts: {
     const endBeat = startBeat + beatLen;
     capturedPath = await opts.host.resources.renderPreFxAudio(audioTrack, startBeat, endBeat);
   } else {
-    const { appDir, binaryPath, capturesDir } = getAudioTapPaths(opts.storageDir);
+    const { backend, appDir, binaryPath, capturesDir } = getNativeAudioTapPaths(opts.storageDir, platform);
+    const windowsLiveOnly = backend === "wasapi_loopback";
     if (!opts._captureOverride && !fs.existsSync(binaryPath)) {
-      throw new Error(
-        "CadenceAudioTap.app is not installed. Run `cadence audio tap-install` once on macOS 14.2+.",
-      );
+      throw new Error(audioTapNotInstalledMessage(platform));
     }
     fs.mkdirSync(capturesDir, { recursive: true, mode: 0o700 });
-    capturedPath = path.join(capturesDir, `ableton_${Date.now()}.wav`);
+    capturedPath = path.join(capturesDir, `ableton_${Date.now()}-${randomUUID()}.wav`);
 
     // Save original solo state across all tracks so temporary soloing is 100% non-destructive
     const origSolo = new Map<LiveTrack, boolean>();
@@ -717,6 +954,7 @@ export async function captureAbletonAudio(opts: {
 
     let prevTransport: OscTransportState | null = null;
     let oscStartedPlayback = false;
+    let tapPid: number | undefined;
 
     try {
       if (opts.osc?.isEnabled()) {
@@ -738,25 +976,31 @@ export async function captureAbletonAudio(opts: {
       }
 
       if (opts._captureOverride) {
-        await opts._captureOverride({ outPath: capturedPath, durationSec });
+        const result = await opts._captureOverride({ outPath: capturedPath, durationSec });
+        captureMode = result?.mode;
       } else {
         try {
-          await execAudioTap({
+          if (windowsLiveOnly) tapPid = await requireWindowsLivePid();
+          const result = await execAudioTap({
             appDir,
             binaryPath,
             outPath: capturedPath,
             durationSec,
             processHint: "Live",
+            pid: tapPid,
           });
+          captureMode = result.mode;
         } catch (err) {
           if (!isSandboxPermissionError(err)) {
             throw err;
           }
           // Ableton ExtensionHost sandbox restricts child_process -> delegate cleanly over loopback 127.0.0.1
           const tapPort = opts.tapServerPort ?? DEFAULT_AUDIO_TAP_PORT;
+          const tapLabel =
+            windowsLiveOnly ? "the WASAPI loopback helper" : "CadenceAudioTap";
           if (!opts.bridgeAdminToken) {
             throw new Error(
-              "Ableton ExtensionHost sandbox blocks launching CadenceAudioTap directly. Keep `cadence chat` open or run `cadence audio tap-serve` in Terminal (binds 127.0.0.1:38422) so Web Studio & MCP can capture Live's Master audio.",
+              `Ableton ExtensionHost sandbox blocks launching ${tapLabel} directly. Keep \`cadence chat\` open or run \`cadence audio tap-serve\` in Terminal (binds 127.0.0.1:38422) so Web Studio & MCP can capture Live's Master audio.`,
             );
           }
           try {
@@ -766,19 +1010,23 @@ export async function captureAbletonAudio(opts: {
               durationSec,
               outPath: capturedPath,
               processHint: "Live",
+              pid: tapPid,
+              windowsLiveOnly,
             });
-            capturedPath = remote.wavPath;
+            if (!windowsLiveOnly) capturedPath = remote.wavPath;
+            captureMode = remote.mode;
           } catch (remoteErr) {
             const rMsg = (remoteErr as Error).message;
             if (/ECONNREFUSED|connect/i.test(rMsg)) {
               throw new Error(
-                `Ableton ExtensionHost sandbox blocks launching CadenceAudioTap directly. Keep \`cadence chat\` open or run \`cadence audio tap-serve\` in Terminal (binds 127.0.0.1:${tapPort}) so Web Studio & MCP can capture Live's Master audio.`,
+                `Ableton ExtensionHost sandbox blocks launching ${tapLabel} directly. Keep \`cadence chat\` open or run \`cadence audio tap-serve\` in Terminal (binds 127.0.0.1:${tapPort}) so Web Studio & MCP can capture Live's Master audio.`,
               );
             }
             throw remoteErr;
           }
         }
       }
+      if (windowsLiveOnly) captureMode = requireWindowsLiveCaptureMode(captureMode, capturedPath, tapPid);
     } finally {
       if (oscStartedPlayback && opts.osc) {
         if (!prevTransport?.isPlaying) {
@@ -824,7 +1072,13 @@ export async function captureAbletonAudio(opts: {
   let warning: string | undefined;
   if (prepared.isSilent) {
     const { appDir } = getAudioTapPaths(opts.storageDir);
-    if (chosen === "ableton_live") {
+    if (chosen === "ableton_live" && platform === "win32") {
+      const { binaryPath: winBinaryPath } = getWindowsAudioTapPaths(opts.storageDir);
+      warning =
+        autoTransport === "manual"
+          ? `Captured audio is near-silent (RMS < -72 dBFS) and CadenceOSC is not connected, so Cadence could not press Play automatically. Tell the user to select \`CadenceOSC\` in Ableton Live Settings -> Link, Tempo & MIDI -> Control Surface or press Play manually before retrying.`
+          : `Captured audio is near-silent (RMS < -72 dBFS) even though CadenceOSC triggered playback at Bar ${win.startBar}. Check that clips exist at Bar ${win.startBar}–${win.endBar} and that Live is using a Windows audio path the WASAPI helper (${winBinaryPath}) can capture.`;
+    } else if (chosen === "ableton_live") {
       warning =
         autoTransport === "manual"
           ? `Captured audio is near-silent (RMS < -72 dBFS) and CadenceOSC is not connected, so Cadence could not press Play automatically. Do NOT call \`listen_to_audio\` again in this turn while CadenceOSC is disconnected and playback is silent — further captures will also be silent. Tell the user to select \`CadenceOSC\` in Ableton Live Settings -> Link, Tempo & MIDI -> Control Surface (or press Play manually), and confirm CadenceAudioTap (${appDir}) is enabled in macOS System Settings -> Privacy & Security -> Screen & System Audio Recording -> System Audio Recording Only.`
@@ -837,6 +1091,7 @@ export async function captureAbletonAudio(opts: {
 
   return {
     captureSource: chosen,
+    ...(captureMode ? { captureMode } : {}),
     wavPath: capturedPath,
     dsp,
     prepared,

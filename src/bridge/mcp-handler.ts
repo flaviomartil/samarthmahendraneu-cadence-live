@@ -374,7 +374,7 @@ const TOOLS: McpToolSpec[] = [
   {
     name: "listen_to_audio",
     description:
-      "Capture audio from Ableton Live (Master via macOS CoreAudio Tap, an Audio track via renderPreFxAudio, or a WAV/MP3 file), analyze broadcast LUFS/spectrum/key, and send real audio to a multimodal audio model. Automatically selects the Drop/densest section if start_bar/section is omitted, automatically jumps the playhead, loops, and presses Play/Stop when CadenceOSC is connected, and supports non-destructive temporary soloing (`solo_tracks`) to isolate drums/bass/melody stems and restore solo states right after.",
+      "Capture Ableton Live audio via macOS CoreAudio Tap or Windows WASAPI per-process loopback, render an Audio track, or read a WAV/MP3 file. Analyze LUFS, spectrum, and key, and send audio to a multimodal audio model. Automatically selects the Drop/densest section if start_bar/section is omitted, automatically jumps the playhead, loops, and presses Play/Stop when CadenceOSC is connected, and supports non-destructive temporary soloing (`solo_tracks`) to isolate drums/bass/melody stems and restore solo states right after.",
     readOnly: true,
     compactInclude: true,
     inputSchema: {
@@ -478,6 +478,7 @@ const TOOLS: McpToolSpec[] = [
 
       return {
         captureSource: res.captureSource,
+        ...(res.captureMode ? { captureMode: res.captureMode } : {}),
         wavPath: res.wavPath,
         audioTapInstalled: isAudioTapInstalled(storageDir),
         ...(res.listenedRange ? { listenedRange: res.listenedRange } : {}),

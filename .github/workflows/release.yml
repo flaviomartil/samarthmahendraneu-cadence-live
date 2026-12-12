@@ -39,7 +39,12 @@ jobs:
           mkdir -p release-assets
           cp Cadence-*.ablx release-assets/
           VERSION="$(node -p "require('./package.json').version")"
-          tar -czf "release-assets/cadence-cli-${VERSION}.tar.gz" dist/cli.mjs sidecar/cadence-audio-tap docs/INSTALL.md package.json LICENSE README.md
+          CLI_ARCHIVE="release-assets/cadence-cli-${VERSION}.tar.gz"
+          tar -czf "$CLI_ARCHIVE" dist/cli.mjs sidecar/cadence-audio-tap sidecar/cadence-audio-tap-windows docs/INSTALL.md package.json LICENSE README.md
+          CLI_ARCHIVE_ENTRIES="$(tar -tzf "$CLI_ARCHIVE")"
+          grep -Fxq 'sidecar/cadence-audio-tap/main.swift' <<< "$CLI_ARCHIVE_ENTRIES"
+          grep -Fxq 'sidecar/cadence-audio-tap/Info.plist' <<< "$CLI_ARCHIVE_ENTRIES"
+          grep -Fxq 'sidecar/cadence-audio-tap-windows/main.cpp' <<< "$CLI_ARCHIVE_ENTRIES"
           (cd release-assets && sha256sum * > checksums.sha256)
           cat release-assets/checksums.sha256
           VERSION="$VERSION" node -e '
@@ -58,7 +63,7 @@ jobs:
               "",
               "### Quick Install",
               `- **Ableton Live 12 Extension:** Download \`Cadence-${ver}.ablx\` and drag it into **Ableton Live 12 -> Settings -> Extensions**.`,
-              `- **CLI, CadenceOSC & macOS Audio Tap:** Extract \`cadence-cli-${ver}.tar.gz\` and follow [docs/INSTALL.md](https://github.com/samarthmahendraneu/cadence-live/blob/main/docs/INSTALL.md).`,
+              `- **CLI, CadenceOSC & native audio helpers:** Extract \`cadence-cli-${ver}.tar.gz\` and follow [docs/INSTALL.md](https://github.com/samarthmahendraneu/cadence-live/blob/main/docs/INSTALL.md).`,
               `- **Checksums:** Verify downloads against \`checksums.sha256\`.`,
             ].join("\n");
             fs.writeFileSync("release-assets/RELEASE_NOTES.md", body + "\n" + footer + "\n");
