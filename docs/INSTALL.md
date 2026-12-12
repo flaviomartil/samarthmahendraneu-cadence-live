@@ -11,6 +11,7 @@ This guide walks you through installing **Cadence v2.0** inside **Ableton Live 1
 | **Ableton Live 12** | Required for the native `Extensions SDK 1.0.0-beta.0` plugin (`Cadence-2.0.0.ablx`). Live 11 users can only run offline CLI MIDI/DSP tools. |
 | **Node.js `>= 22.0.0`** | Required for `cadence` CLI, building from source, `CadenceOSC` install, and the local audio tap daemon. |
 | **macOS 14.2+ & Xcode CLI Tools (`swiftc`)** | Only needed if you want **live CoreAudio Process Tap listening** (`CadenceAudioTap.app`). Install with `xcode-select --install` if `swiftc` is missing. |
+| **Windows 10 build 20348+ (Windows 11) & Visual Studio Build Tools (`cl.exe`)** | Only needed if you want **live WASAPI loopback listening** on Windows (`cadence-audio-tap.exe`). Per-process capture needs build 20348+; the C++ workload is used by `tap-install` to compile the helper. |
 
 ---
 
@@ -87,9 +88,9 @@ Then inside **Ableton Live 12**:
 
 ---
 
-## Step 5 — Enable Live Multimodal Audio Listening (macOS 14.2+)
+## Step 5 — Enable Live Multimodal Audio Listening (macOS 14.2+ or Windows)
 
-Cadence captures live post-FX Master & soloed-stem audio directly from Ableton Live using macOS's native per-process **CoreAudio Tap** (`CadenceAudioTap.app`) — no BlackHole/Loopback drivers and no microphone bleed from other apps.
+Cadence captures live post-FX Master & soloed-stem audio directly from Ableton Live using the platform's native per-process tap: macOS **CoreAudio Tap** (`CadenceAudioTap.app`) on macOS 14.2+, or **WASAPI per-process loopback** (`cadence-audio-tap.exe`) on Windows 10 build 20348+ — no BlackHole/Loopback virtual drivers and no microphone bleed from other apps. Both helpers share the same CLI contract (`--pid`, `--duration`, `--out`, `--meta`) and the same `listen_to_audio(source="ableton_live")` loop.
 
 1. Compile and install the helper app into Ableton's Extension Data folder:
    ```bash
@@ -104,7 +105,9 @@ Cadence captures live post-FX Master & soloed-stem audio directly from Ableton L
    ```
    *(Ableton's `ExtensionHost` sandbox restricts direct subprocess spawning, so `tap-serve` provides a Bearer-authenticated `127.0.0.1` loopback bridge. If you use `node dist/cli.mjs chat` in the terminal, it starts the tap server automatically.)*
 
-> **Windows / Linux Note:** Live CoreAudio Process Tap capture is macOS 14.2+ only. On Windows/Linux, you can still run full broadcast DSP (`LUFS`, True Peak, phase correlation, masking) and multimodal listening on any exported `.wav` bounce using `cadence audio analyze <file.wav>` or `listen_to_audio(source="wav_file", wav_path="...")`.
+> **Windows Note:** On Windows, set `CADENCE_STORAGE_DIR` to `%APPDATA%\Ableton\Extensions Data\samarth-mahendra.cadence` (Step 3) so the CLI and Ableton share config and the `bin\cadence-audio-tap.exe` helper. `tap-install` compiles the WASAPI helper with MSVC (`cl.exe` from the Visual Studio Build Tools C++ workload, or run from a Developer Command Prompt). Per-process loopback (only Ableton Live's audio) requires Windows 10 build 20348+ / Windows 11; on older builds the helper falls back to capturing the default output device's system mix and reports this as `wasapi_loopback(global_fallback,...)` in its meta `mode`. No admin rights or virtual drivers are needed, and no macOS-style recording permission prompt applies. Live's audio must play through the default output device for loopback capture to hear it.
+>
+> **Linux Note:** Live tap capture is macOS/Windows only. On Linux, you can still run full broadcast DSP (`LUFS`, True Peak, phase correlation, masking) and multimodal listening on any exported `.wav` bounce using `cadence audio analyze <file.wav>` or `listen_to_audio(source="file", file_path="...")`.
 
 ---
 

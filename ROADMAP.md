@@ -22,7 +22,7 @@ Inspired by persistent agentic workspaces like [KiroCrew](https://github.com/kir
 
 ## v2.1 — Cross-Platform Audio & Multi-Model Live Verification (`help wanted`)
 
-- [ ] **Windows Live Audio Capture (WASAPI Loopback)** — Native Windows parity with macOS `CadenceAudioTap.app` so Windows Ableton Live 12 users get zero-driver live multimodal listening (`help wanted`)
+- [ ] **Windows Live Audio Capture (WASAPI Loopback)** — Helper implemented in `sidecar/cadence-audio-tap-windows/` and wired into `live-capture.ts` with the same `--pid`/`--duration`/`--out`/`--meta` contract; Windows 11 / Live 12 hardware validation still pending (see below)
 - [ ] **Community Model Compatibility Matrix** — Live-test and document tool-calling accuracy inside Ableton Live 12 for Claude Sonnet/Opus, Gemini 2.5 Pro/Flash, GPT-4.1/5, OpenRouter models, and Ollama (`qwen`, `llama`, `mistral`) — [open a compatibility report](https://github.com/samarthmahendraneu/cadence-live/issues/new?template=model_compatibility.yml)
 - [ ] **Windows Ableton Live 12 Validation** — Verify `Cadence-2.0.0.ablx`, `cadence library scan`, VST3 scanning, and `CadenceOSC` paths on Windows 11 Live 12 (`good first issue`)
 - [ ] **Smart Sample Root Pitch Detection** — Automatically calibrate `Simpler` `Transpose` when loading one-shot basses/keys whose root pitch differs from C3 (`good first issue`)

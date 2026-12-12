@@ -10,9 +10,17 @@ import { executeMcpTool } from "../../src/bridge/mcp-handler.js";
 import { SkillRegistry } from "../../src/core/skills/registry.js";
 import { encodePcm16Wav, prepareAudioForModel } from "../../src/core/audio/audio-encoder.js";
 import {
+  audioTapBackendForPlatform,
+  audioTapInstallHint,
+  buildWindowsTapArgs,
   captureAbletonAudio,
   getAudioTapPaths,
+  getNativeAudioTapPaths,
+  getWindowsAudioTapPaths,
+  installAudioTapHelper,
+  isAudioTapInstalledForPlatform,
   resolveListenWindow,
+  resolveWindowsLivePidFromTasklist,
   startAudioTapHttpServer,
 } from "../../src/core/audio/live-capture.js";
 import type { AbletonOscSidecar } from "../../src/sidecar/osc-client.js";
@@ -629,4 +637,161 @@ test("CadenceSessionAgent carries captured audio across turns (bounded to 2 clip
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+test("Windows WASAPI tap paths, backend selection, and install detection mirror the macOS layout", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cadence-win-tap-"));
+  try {
+    assert.equal(audioTapBackendForPlatform("darwin"), "coreaudio_process_tap");
+    assert.equal(audioTapBackendForPlatform("win32"), "wasapi_loopback");
+    assert.equal(audioTapBackendForPlatform("linux"), null);
+
+    const win = getWindowsAudioTapPaths(tmp);
+    assert.equal(path.basename(win.binaryPath), "cadence-audio-tap.exe");
+    assert.equal(win.dir, path.join(tmp, "bin"));
+    assert.equal(win.capturesDir, path.join(tmp, "captures"));
+
+    const nativeWin = getNativeAudioTapPaths(tmp, "win32");
+    assert.equal(nativeWin.backend, "wasapi_loopback");
+    assert.equal(nativeWin.binaryPath, win.binaryPath);
+    assert.equal(nativeWin.appDir, win.dir);
+
+    const nativeMac = getNativeAudioTapPaths(tmp, "darwin");
+    assert.equal(nativeMac.backend, "coreaudio_process_tap");
+    assert.equal(path.basename(nativeMac.binaryPath), "cadence-audio-tap");
+    assert.ok(nativeMac.plistPath?.endsWith("Info.plist"));
+
+    assert.equal(getNativeAudioTapPaths(tmp, "linux").backend, null);
+    assert.match(audioTapInstallHint("win32"), /Visual Studio Build Tools/);
+    assert.match(audioTapInstallHint("win32"), /20348/);
+    assert.equal(audioTapInstallHint("darwin"), "on macOS 14.2+");
+
+    // Install detection is platform-gated: an .exe on disk never counts on Linux.
+    assert.equal(isAudioTapInstalledForPlatform(tmp, "win32"), false);
+    fs.mkdirSync(win.dir, { recursive: true });
+    fs.writeFileSync(win.binaryPath, "fake-exe");
+    assert.equal(isAudioTapInstalledForPlatform(tmp, "win32"), true);
+    assert.equal(isAudioTapInstalledForPlatform(tmp, "linux"), false);
+    assert.equal(isAudioTapInstalledForPlatform(tmp, "darwin"), false);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("buildWindowsTapArgs emits the shared --pid/--duration/--out/--meta CLI contract", () => {
+  assert.deepEqual(
+    buildWindowsTapArgs({ outPath: "cap.wav", durationSec: 8, processHint: "Live", pid: 4242, metaPath: "cap.wav.meta.json" }),
+    ["--out", "cap.wav", "--duration", "8", "--meta", "cap.wav.meta.json", "--pid", "4242", "--process", "Live"],
+  );
+  // pid 0 / absent and blank hints are omitted so the helper resolves the PID itself.
+  assert.deepEqual(buildWindowsTapArgs({ outPath: "cap.wav", durationSec: 4, processHint: "  ", pid: 0 }), [
+    "--out",
+    "cap.wav",
+    "--duration",
+    "4",
+  ]);
+  assert.deepEqual(buildWindowsTapArgs({ outPath: "cap.wav", durationSec: 2, pid: 7.9, noGlobal: true }), [
+    "--out",
+    "cap.wav",
+    "--duration",
+    "2",
+    "--pid",
+    "7",
+    "--no-global",
+  ]);
+  assert.ok(buildWindowsTapArgs({ outPath: "cap.wav", durationSec: 2, globalOnly: true }).includes("--global-only"));
+});
+
+test("resolveWindowsLivePidFromTasklist prefers exact Ableton Live.exe and ignores malformed rows", () => {
+  const listing = [
+    '"Ableton Live Helper.exe","999","Console","1","12,000 K"',
+    '"Ableton Live.exe","4242","Console","1","500,000 K"',
+    '"chrome.exe","77","Console","1","1,000 K"',
+  ].join("\r\n");
+  assert.equal(resolveWindowsLivePidFromTasklist(listing), 4242);
+  assert.equal(resolveWindowsLivePidFromTasklist('"ableton live helper.exe","31337"\r\n'), 31337);
+  assert.equal(resolveWindowsLivePidFromTasklist("INFO: No tasks are running which match the specified criteria."), null);
+  assert.equal(resolveWindowsLivePidFromTasklist(""), null);
+  assert.equal(resolveWindowsLivePidFromTasklist('"Ableton Live.exe","0"'), null);
+});
+
+test("installAudioTapHelper rejects unsupported platforms with macOS/Windows guidance", async () => {
+  if (process.platform !== "darwin" && process.platform !== "win32") {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cadence-win-install-"));
+    try {
+      await assert.rejects(() => installAudioTapHelper(tmp), /Windows 10 build 20348/);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  }
+});
+
+test("startAudioTapHttpServer forwards a validated pid to the capture hook", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cadence-win-tap-srv-"));
+  const token = "cad_adm_test_tap_token_1234567890";
+  const seen: Array<{ pid: number; processHint: string }> = [];
+  const srv = await startAudioTapHttpServer({
+    storageDir: tmp,
+    token,
+    port: 0,
+    _captureFn: async ({ outPath, pid, processHint }) => {
+      seen.push({ pid, processHint });
+      writeToneWav(outPath, 24000, 1, 0.5, 0.3);
+      return { mode: `wasapi_process_loopback(pid=${pid})` };
+    },
+  });
+  try {
+    const withPid = await fetch(`${srv.url}/capture`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ durationSec: 1, pid: 4242, processHint: "Live" }),
+    });
+    assert.equal(withPid.status, 200);
+    const withPidJson = (await withPid.json()) as { mode: string };
+    assert.equal(withPidJson.mode, "wasapi_process_loopback(pid=4242)");
+
+    const badPid = await fetch(`${srv.url}/capture`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ durationSec: 1, pid: -5 }),
+    });
+    assert.equal(badPid.status, 200);
+    await badPid.json();
+
+    assert.deepEqual(seen, [
+      { pid: 4242, processHint: "Live" },
+      { pid: 0, processHint: "Live" },
+    ]);
+  } finally {
+    await srv.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("Windows WASAPI sidecar source implements the shared tap CLI contract", () => {
+  const cppPath = path.resolve(process.cwd(), "sidecar", "cadence-audio-tap-windows", "main.cpp");
+  assert.ok(fs.existsSync(cppPath), "sidecar/cadence-audio-tap-windows/main.cpp must exist");
+  const src = fs.readFileSync(cppPath, "utf8");
+  for (const needle of [
+    '"--pid"',
+    '"--duration"',
+    '"--out"',
+    '"--meta"',
+    '"--process"',
+    '"--no-global"',
+    '"--global-only"',
+    "ActivateAudioInterfaceAsync",
+    "AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK",
+    "PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE",
+    "AUDCLNT_STREAMFLAGS_LOOPBACK",
+    "AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM",
+    "wasapi_process_loopback(pid=",
+    "wasapi_loopback(global_fallback,pid=",
+  ]) {
+    assert.ok(src.includes(needle), `main.cpp must contain ${needle}`);
+  }
+
+  const readmePath = path.resolve(process.cwd(), "sidecar", "cadence-audio-tap-windows", "README.md");
+  assert.ok(fs.existsSync(readmePath), "sidecar/cadence-audio-tap-windows/README.md must exist");
+  assert.match(fs.readFileSync(readmePath, "utf8"), /wasapi_process_loopback/);
 });

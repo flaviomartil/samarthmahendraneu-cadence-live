@@ -14,7 +14,7 @@ Welcome! You do **not** need Ableton Live 12 installed to contribute to Cadence.
 | **Add or fix an AI model provider** | `src/providers/` (`openai-compat.ts`, `anthropic.ts`, `gemini.ts`, `agent.ts`) | `tests/providers/providers.test.ts` |
 | **Improve Web Studio UI (`/studio`)** | `src/ui/studio.html`, `src/bridge/rest-handler.ts`, `src/bridge/server.ts` | `tests/agent/studio_and_chat.test.ts` |
 | **Improve in-Ableton dialogs / commands** | `src/commands/`, `src/ui/prompt.html`, `src/ui/settings.html` | `tests/commands/commands.test.ts` |
-| **Improve live audio capture & stem listening** | `src/core/audio/live-capture.ts`, `sidecar/cadence-audio-tap/main.swift` | `tests/audio/multimodal_listen.test.ts` |
+| **Improve live audio capture & stem listening** | `src/core/audio/live-capture.ts`, `sidecar/cadence-audio-tap/main.swift`, `sidecar/cadence-audio-tap-windows/main.cpp` | `tests/audio/multimodal_listen.test.ts` |
 | **Improve stereo DSP / LUFS / WAV slicing** | `src/core/audio/wav-analyzer.ts`, `src/core/audio/slicer.ts` | `tests/audio/dsp_and_slicer.test.ts` |
 | **Improve MIDI theory, drums, swing, or Critic** | `src/core/music/` (`theory.ts`, `validators.ts`, `drums.ts`, `critic.ts`) | `tests/music/` |
 | **Improve `CadenceOSC` transport / automation / Browser** | `sidecar/CadenceOSC/cadence_osc.py`, `src/sidecar/osc-client.ts` | `tests/sidecar/osc.test.ts` |
