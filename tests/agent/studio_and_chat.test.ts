@@ -396,3 +396,97 @@ test("POST /api/v1/chat/stream emits live SSE steps, reasoning, session_update, 
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test("POST /api/v1/chat/:sessionId/abort and client disconnect immediately abort server-side SSE agent turns", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cadence-abort-"));
+  const host = createDemoLiveHost(tmp);
+  const snapshots = new SnapshotStore(tmp);
+  const cfg = { ...createDefaultConfig(), bridgeEnabled: true, bridgeHost: "127.0.0.1", bridgePort: 0 };
+
+  let providerStartedResolve: (() => void) | null = null;
+  let lastSignal: AbortSignal | undefined;
+
+  const slowProvider: LLMProvider = {
+    id: "mock",
+    model: "mock-slow",
+    async complete(req): Promise<ChatCompletionResponse> {
+      lastSignal = req.signal;
+      providerStartedResolve?.();
+      return await new Promise<ChatCompletionResponse>((resolve, reject) => {
+        if (req.signal?.aborted) {
+          reject(new Error("Request aborted"));
+          return;
+        }
+        const timer = setTimeout(() => {
+          resolve({ message: { content: "Completed too late" } });
+        }, 10_000);
+        req.signal?.addEventListener(
+          "abort",
+          () => {
+            clearTimeout(timer);
+            reject(new Error("Request aborted"));
+          },
+          { once: true },
+        );
+      });
+    },
+  };
+
+  const srv = new CadenceBridgeServer(host, snapshots, cfg, {
+    storageDir: tmp,
+    providerOverride: slowProvider,
+  });
+
+  try {
+    const { url } = await srv.start();
+
+    // 1. Explicit POST /api/v1/chat/:sessionId/abort immediately aborts in-flight LLM call
+    const started1 = new Promise<void>((r) => {
+      providerStartedResolve = r;
+    });
+    const stream1Promise = fetch(`${url}/api/v1/chat/stream`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${cfg.bridgeAdminToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ sessionId: "stop-test-1", prompt: "Do a long task", mode: "execute" }),
+    });
+    await started1;
+    assert.equal(lastSignal?.aborted, false);
+
+    const abortRes = await fetch(`${url}/api/v1/chat/stop-test-1/abort`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${cfg.bridgeAdminToken}`, "Content-Type": "application/json" },
+      body: "{}",
+    });
+    assert.equal(abortRes.status, 200);
+    const abortJson = (await abortRes.json()) as { ok: boolean; aborted: boolean; sessionId: string };
+    assert.equal(abortJson.ok, true);
+    assert.equal(abortJson.aborted, true);
+    assert.equal(lastSignal?.aborted, true);
+
+    const stream1 = await stream1Promise;
+    const raw1 = await stream1.text();
+    assert.match(raw1, /"aborted":true/);
+
+    // 2. Client socket abort also triggers res.on("close") and aborts server-side signal
+    const started2 = new Promise<void>((r) => {
+      providerStartedResolve = r;
+    });
+    const clientCtrl = new AbortController();
+    const stream2Promise = fetch(`${url}/api/v1/chat/stream`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${cfg.bridgeAdminToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ sessionId: "stop-test-2", prompt: "Do another long task", mode: "execute" }),
+      signal: clientCtrl.signal,
+    }).catch(() => null);
+    await started2;
+    assert.equal(lastSignal?.aborted, false);
+
+    clientCtrl.abort();
+    await stream2Promise;
+    await new Promise<void>((r) => setTimeout(r, 80));
+    assert.equal(lastSignal?.aborted, true);
+  } finally {
+    await srv.stop();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

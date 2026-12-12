@@ -38,6 +38,7 @@ export class CadenceBridgeServer {
   private readonly skills: SkillRegistry;
   private readonly osc: AbletonOscSidecar;
   private readonly agents = new Map<string, CadenceSessionAgent>();
+  private readonly activeStreams = new Map<string, AbortController>();
   private readonly abState: MixABController = { current: "A", stateA: null, stateB: null };
   private readonly providerOverride?: LLMProvider;
 
@@ -125,6 +126,10 @@ export class CadenceBridgeServer {
   }
 
   async stop(): Promise<void> {
+    for (const ctrl of this.activeStreams.values()) {
+      ctrl.abort();
+    }
+    this.activeStreams.clear();
     this.osc.close();
     if (!this.server) return;
     const srv = this.server;
@@ -310,6 +315,20 @@ export class CadenceBridgeServer {
       return;
     }
 
+    // 5c. Explicit abort endpoint for an in-flight streaming chat turn
+    const abortMatch = method === "POST" ? url.pathname.match(/^\/api\/v1\/chat\/([^/]+)\/abort$/) : null;
+    if (abortMatch) {
+      const sessionId = decodeURIComponent(abortMatch[1]!);
+      const ctrl = this.activeStreams.get(sessionId);
+      if (ctrl) {
+        ctrl.abort();
+        this.sendJson(res, req, 200, { ok: true, aborted: true, sessionId });
+      } else {
+        this.sendJson(res, req, 200, { ok: true, aborted: false, sessionId });
+      }
+      return;
+    }
+
     // 6. REST API v1 endpoints
     if (url.pathname.startsWith("/api/v1/")) {
       const result = await handleRestRequest({
@@ -413,11 +432,19 @@ export class CadenceBridgeServer {
     };
 
     const controller = new AbortController();
+    const prevStream = this.activeStreams.get(sessionId);
+    if (prevStream) {
+      prevStream.abort();
+    }
+    this.activeStreams.set(sessionId, controller);
+
     const onClose = () => {
-      closed = true;
-      controller.abort();
+      if (!res.writableEnded) {
+        closed = true;
+        controller.abort();
+      }
     };
-    req.on("close", onClose);
+    res.on("close", onClose);
 
     const heartbeat = setInterval(() => {
       if (!closed && !res.writableEnded) res.write(": heartbeat\n\n");
@@ -464,7 +491,10 @@ export class CadenceBridgeServer {
       sendSse("error", { error: (err as Error).message });
     } finally {
       clearInterval(heartbeat);
-      req.removeListener("close", onClose);
+      res.removeListener("close", onClose);
+      if (this.activeStreams.get(sessionId) === controller) {
+        this.activeStreams.delete(sessionId);
+      }
       if (!res.writableEnded) res.end();
     }
   }

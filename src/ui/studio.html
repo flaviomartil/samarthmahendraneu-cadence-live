@@ -1927,6 +1927,7 @@
       let planMode = false;
       let sending = false;
       let activeAbort = null;
+      let activeReader = null;
       let isPlaying = false;
       let inspectorOpen = window.innerWidth >= 1120;
       let arrangementCollapsed = false;
@@ -3166,8 +3167,21 @@
 
       /* ── Streaming SSE Chat Sender ──────────────────────────────────────── */
       async function sendPrompt() {
-        if (sending && activeAbort) {
-          activeAbort.abort();
+        if (sending) {
+          setChatStatus("Stopping…", "warn");
+          const stopHeaders = { "Content-Type": "application/json" };
+          if (token) stopHeaders["Authorization"] = "Bearer " + token;
+          fetch("/api/v1/chat/" + encodeURIComponent(chatSessionId) + "/abort", {
+            method: "POST",
+            headers: stopHeaders,
+            body: "{}",
+          }).catch(() => {});
+          if (activeAbort) activeAbort.abort();
+          if (activeReader) {
+            const readerToCancel = activeReader;
+            activeReader = null;
+            readerToCancel.cancel().catch(() => {});
+          }
           return;
         }
         const text = $("promptInput").value.trim();
@@ -3212,6 +3226,7 @@
           }
 
           const reader = res.body.getReader();
+          activeReader = reader;
           const decoder = new TextDecoder();
           let buffer = "";
 
@@ -3260,7 +3275,7 @@
           setChatStatus(desc.footerText, desc.tone);
           await refreshAll();
         } catch (err) {
-          const isAbort = err && err.name === "AbortError";
+          const isAbort = Boolean(activeAbort && activeAbort.signal.aborted) || (err && err.name === "AbortError");
           if (!isAbort && !$("promptInput").value.trim()) {
             $("promptInput").value = text;
           }
@@ -3275,6 +3290,7 @@
           if (refreshTimer) clearTimeout(refreshTimer);
           sending = false;
           activeAbort = null;
+          activeReader = null;
           syncSendButton();
         }
       }
