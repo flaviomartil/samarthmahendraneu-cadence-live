@@ -96,6 +96,14 @@ test("library indexer categorizes, scans user/splice/custom sample dirs, persist
   assert.equal(inferSampleCategory("/samples/One Shots/Kick Punchy.wav"), "kick");
   assert.equal(inferSampleCategory("/samples/Snare Tight.aif"), "snare");
   assert.equal(inferSampleCategory("/samples/HiHat Closed.flac"), "hihat");
+  assert.equal(inferSampleCategory("/samples/Closed-Hat.wav"), "hihat");
+  assert.equal(inferSampleCategory("/samples/Open_Hat.wav"), "hihat");
+  assert.equal(inferSampleCategory("/samples/HH_02.wav"), "hihat");
+  assert.equal(inferSampleCategory("/samples/BD_01.wav"), "kick");
+  assert.equal(inferSampleCategory("/samples/SD_01.wav"), "snare");
+  assert.equal(inferSampleCategory("/samples/808_BD.wav"), "808");
+  assert.equal(inferSampleCategory("/samples/Drum Loop 120.wav"), "loop");
+  assert.equal(inferSampleCategory("/samples/Guitar_01.wav"), "other");
 
   const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "cadence-lib-home-"));
   const tmpCustom = fs.mkdtempSync(path.join(os.tmpdir(), "cadence-lib-custom-"));

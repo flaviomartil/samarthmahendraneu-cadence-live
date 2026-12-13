@@ -71,9 +71,9 @@ function safeReaddir(dir: string): fs.Dirent[] {
 export function inferSampleCategory(filePath: string): SampleCategory {
   const lower = filePath.toLowerCase();
   if (/(808|sub\s*bass|subbass)/.test(lower)) return "808";
-  if (/(kick|bd\b|bass\s*drum)/.test(lower)) return "kick";
-  if (/(snare|snr|\bsd\b)/.test(lower)) return "snare";
-  if (/(hihat|hi-hat|hi_hat|hh\b|closed\s*hat|open\s*hat)/.test(lower)) return "hihat";
+  if (/(kick|bd(?=[_\-\s.]|\d|$)|bass\s*drum)/.test(lower)) return "kick";
+  if (/(snare|snr|\bsd(?=[_\-\s.]|\d|$))/.test(lower)) return "snare";
+  if (/(hi[\s_-]*hat|hh(?=[_\-\s.]|\d|$)|(?:closed|open)[\s_-]*hat)/.test(lower)) return "hihat";
   if (/(clap|clp)/.test(lower)) return "clap";
   if (/(rim|cross\s*stick|sidestick)/.test(lower)) return "rim";
   if (/(\btom\b|toms)/.test(lower)) return "tom";
