@@ -7,7 +7,7 @@ Genre conventions — adapt to the user's prompt; these are starting points, not
 
 ## Drums
 - Kick: steady on the downbeat (beat 0.0), punchy with body.
-- Snare: hard on beats 2.0 and 4.0 (the backbeat), often with reverb or soul processing.
+- Snare: hard on beats two and four (beat positions 1.0 and 3.0), often with reverb or soul processing.
 - Hats: straight 8ths or swung 16ths, velocity 60–85, natural feel.
 - Swing: 55–65% — this is what gives R&B its laid-back, human feel. Off-beat 16ths land late.
 

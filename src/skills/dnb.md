@@ -15,7 +15,7 @@ Genre conventions — adapt to the user's prompt; these are starting points, not
 ## Bass
 - **Liquid DnB:** Rolling, melodic basslines with smooth filter cutoff movement, often harmonic and musical.
 - **Neuro/Dark DnB:** Distorted, Reese-type basslines with heavy saturation and frequency modulation.
-- **Sub-bass:** Fundamental root note locked to the kick, sidechained aggressively for that " pumping" feel.
+- **Sub-bass:** Fundamental root note locked to the kick, sidechained aggressively for a pumping feel.
 - Basslines typically move in semiquavers (1/16 notes) or quavers (1/8 notes) following the chord progression.
 
 ## Atmosphere / Pads

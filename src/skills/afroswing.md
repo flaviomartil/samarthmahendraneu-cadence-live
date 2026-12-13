@@ -3,7 +3,7 @@
 Genre conventions — adapt to the user's prompt; these are starting points, not rules.
 
 ## Tempo
-- Afroswing (UK Afrobeats): 130–150 BPM. blends Afrobeats rhythm patterns with UK Garage swing.
+- Afroswing (UK Afrobeats): 130–150 BPM. Blends Afrobeats rhythm patterns with UK Garage swing.
 
 ## The Rhythm
 - Kick: on the downbeat (beat 0.0) and often on the "and" of beat 2 for groove.
@@ -23,7 +23,7 @@ Genre conventions — adapt to the user's prompt; these are starting points, not
 - Harmonic progressions often cycle around I–vi–IV–V or similar patterns.
 
 ## Bass
-- Baseline often follows the kick pattern, with rhythmic movement.
+- Bassline often follows the kick pattern, with rhythmic movement.
 - Can be a synth bass with short, punchy notes or a longer sub that locks with the kick.
 - Often features slide/portamento between notes for fluid motion.
 

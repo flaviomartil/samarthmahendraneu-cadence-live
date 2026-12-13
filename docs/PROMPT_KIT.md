@@ -86,61 +86,116 @@ Load my chosen plugin onto a new track via load_plugin_or_preset, add EQ Eight a
 
 ```markdown
 # Producer Studio Memory
-- Preferred genres: UK Drill (140–144 BPM), Boom-Bap (88–94 BPM), Dark Trap (132–148 BPM), Techno (128–140 BPM), R&B (80–110 BPM), Afroswing (130–150 BPM), DnB (168–180 BPM)
+- Preferred genres: UK Drill (140–144 BPM), Boom-Bap (88–94 BPM), Dark Trap (132–148 BPM)
 - Scales: C Minor, F Minor, G Harmonic Minor
 - Drums rule: ALWAYS load sampled Drum Kits (.adg) or real WAV samples; never use raw Operator noise snares
 - 808 rule: Always set Simpler Voices=1 + Glide Mode=Glide and verify sample fundamental octave
 - Mix target: Leave -6 dBFS headroom on Main pre-limiter; keep <120 Hz mono-compatible
 ```
-```
 
-## 9. Techno Beat (130 BPM · A Minor)
-
-```text
-Set tempo to 130 BPM and build a 16-bar Techno track in A Minor with intro, build, drop, and breakdown sections.
-Load a sampled Drum Rack kit via load_drum_kit (e.g. "Techno Kit" — do NOT use raw Operator noise for kicks).
-Program a straight four-on-the-floor kick pattern on beats 0.0, 1.0, 2.0, 3.0 with a tight 808-sub hybrid bassline locked to the kick, sidechained for breathing room.
-Write rolling 16th-note hi-hat patterns with subtle velocity variation, and add a clap on beats 1.0 and 3.0 with reverb tail.
-Add a Reese-style bass synth or rolling bassline using a wavetable synth, with filter automation for tension building into the drop.
-Use `apply_fx_chain("drum-bus-glue")` on the drum track and `apply_fx_chain("sub-bass-carve")` on the bass track.
-Score the mix with critique_midi_clip and apply Glue Compressor + Limiter on the master bus.
-```
 ---
 
-## 10. R&B Beat (85 BPM · E Minor)
+## 9. Compare MIDI Octaves
 
 ```text
-Create an 85 BPM R&B beat in E Minor with a smooth, laid-back groove.
-Load "DECAP DTK 1 Kit" onto a Drums track with subtle Drum Buss warmth and program a drum pattern with swing 60% — laid-back snare on beats 2.0 and 4.0, and swung hi-hat 16ths.
-Load "E-Piano Suitcase C3" into Simpler, add Auto Filter dark low-pass + Reverb, and write soulful Emin9 -> F#min9 -> Gmaj9 -> A13 chords.
-Add a long, gliding sub bassline locking to the kick, with slide/portamento between chord changes.
-Write a call-and-response melody: a sparse vocal-like phrase followed by a piano answer, using contrast in register and velocity.
-Score the beat with critique_midi_clip and balance mixer levels + Glue Compressor on Main.
+Check whether the bass clip in the chorus sits too high or low. Use
+critique_midi_clip and compare its register options in context. Explain the
+recommended octave shift and leave the clip alone until I choose. Keep the
+notes' pitch classes, voicing, timing, and velocities when shifting the phrase.
 ```
+
+To apply a chosen octave, ask Cadence to use `edit_midi_clip` with
+`octave_shift` on the existing clip. An octave up is `1` and an octave down
+is `-1`. For a new pitched part with an open register, ask for
+`fit_register: true`.
+
 ---
 
-## 11. Afroswing Loop (138 BPM · G Minor)
+## 10. Audition Instruments on One MIDI Phrase
 
 ```text
-Build a 8-bar Afroswing loop at 138 BPM in G Minor blending Afrobeats and UK Garage.
-Program a kick on beat 0.0 with syncopated secondary kick on the "and" of 2, add snare on beat 2.0 with clap layered for UKG feel.
-Write 16th-note hat patterns with syncopated open hat hits on the off-beats, utilizing swing feel.
-Layer percussive elements: congas or tubular bells on syncopated patterns, shaker on straight 16ths.
-Add a melodic synth lead with pentatonic G minor motifs, or sampled electric piano chords with bright tone.
-Write a rolling bassline with slide/portamento between notes, locking with the kick pattern.
-Apply `apply_fx_chain("drum-bus-glue")` on drums and `apply_fx_chain("melodic-space")` on the lead synth.
+Find the Lead track's chorus clip. Audition two or three available instrument
+sounds on that exact phrase at the same octave. Explain how their attack, body,
+and tail differ. Tell me which fits the lead and wait for my choice before
+loading anything on the Lead track.
 ```
+
+Cadence uses `list_browser_presets` to find exact preset names and
+`audition_instrument_candidates` to make level-matched previews. Each candidate
+has a `name` and can include a category such as `native` or `instruments`.
+When ready to commit a Browser preset, use `load_plugin_or_preset` with the
+chosen name and `exact: true`.
+
+Instrument auditions need connected CadenceOSC, the native audio tap on macOS
+or Windows, and stopped Ableton transport before the audition starts.
+
 ---
 
-## 12. DnB Breaks (174 BPM · C# Minor)
+## 11. Compare Samples Before Loading
 
 ```text
-Create a 4-bar DnB break at 174 BPM in C# Minor with amen break amen programming.
-Program rapid-fire 16th-note hi-hats with swing, layered clap on beats 2 and 4 with long reverb tail.
-Use sliced amen break beats for the drum pattern, with sub-bass fundamental locked to kick on every downbeat.
-Write a rolling Reese-style bassline with heavy saturation and frequency modulation, using filter cutoff automation for tension.
-Add atmospheric pads with filter automation and reverb/delay tails for space.
-Use `apply_fx_chain("drum-bus-glue")` on drums, `apply_fx_chain("sub-bass-carve")` on bass, and `apply_fx_chain("edm-supersaw-pump")` on leads.
-Score the MIDI clip with critique_midi_clip and apply Glue Compressor + Limiter on master bus.
+Find three short snare samples for this beat. Search for auditionable files and
+compare their attack, body, and tail with audition_samples. Recommend a sample
+that leaves room for the kick. Run this as a preview only and wait for me to
+pick a file before changing the set.
 ```
+
+Use `search_samples` with `auditionable_only: true` to find WAV and PCM AIFF
+candidates. `audition_samples` compares short file excerpts without launching
+Ableton's native audio capture. Audio-capable models receive the labeled
+preview and other models can use the measured dynamics and spectrum. If a
+sample is silent or cannot be decoded, try a different candidate. After
+choosing, ask Cadence to load the winning file into Simpler or map it to the
+intended Drum Rack pad.
+
 ---
+
+## 12. Community Genre Prompts
+
+These examples are starting points for Live 12. They still need hands-on
+verification. If you try one, share your model, Live version, and what worked
+in the [community verification matrix](https://github.com/samarthmahendraneu/cadence-live/issues/1).
+
+### Techno
+
+```text
+Build a 16-bar techno loop at 130 BPM in A minor. Use a sampled Drum Rack
+with a kick on every beat, offbeat open hats, and a short clap on the backbeat.
+Add a rolling synth bass and a short minor stab. Open the stab filter over
+the build and pull the bass out briefly before the kick returns.
+```
+
+### House
+
+```text
+Build an 8-bar house groove at 124 BPM in D minor. Use a sampled four-on-the-floor
+kick, offbeat hats, and short bass stabs between kicks. Add syncopated electric
+piano chords with a short delay. Keep the low end clear when the kick and bass play.
+```
+
+### R&B
+
+```text
+Build a laid-back R&B loop at 85 BPM in E minor. Use a sampled kit with a soft
+backbeat and lightly swung hats. Play Em9, Am9, Cmaj9, and B7 on electric piano.
+Add a warm bass with space between chord changes, then a sparse call-and-response
+melody. Check that the melodic parts sit in distinct registers.
+```
+
+### Afroswing
+
+```text
+Build an 8-bar Afroswing loop with a syncopated kick, a light clap, and a few
+offbeat percussion accents. Use short electric piano chords, a G minor pentatonic
+lead, and a bass pattern that leaves room for the kick. Vary the percussion
+between the first and second four-bar phrases.
+```
+
+### Drum and Bass
+
+```text
+Build a 4-bar drum and bass loop at 174 BPM in C-sharp minor. If a break is
+available in my sample library, slice it into a Drum Rack. Otherwise use a
+sampled kit. Keep the kick and snare anchors clear, add a rolling Reese bass,
+and use a sparse pad so the break stays audible.
+```

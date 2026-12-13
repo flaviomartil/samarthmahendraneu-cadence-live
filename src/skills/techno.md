@@ -5,7 +5,7 @@ Genre conventions — adapt to the user's prompt; these are starting points, not
 ## Tempo
 - Techno: 128–140 BPM. Minimal techno: 128–135. Dub techno: 125–130.
 
-## The four-on-the-foundation
+## Four-on-the-floor drums
 - Kick: every beat — 0.0, 1.0, 2.0, 3.0. Solid and consistent, the heartbeat of the track.
 - Closed hat: 16th-note patterns, tight and mechanical.
 - Open hat: on the off-beats (0.5, 1.5, 2.5, 3.5), often with reverb tail.
