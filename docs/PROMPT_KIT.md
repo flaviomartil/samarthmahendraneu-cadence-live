@@ -153,4 +153,3 @@ When are native audio capture and the OSX/macOS Audio Tap (or Windows WASAPI loo
 - If a sample is silent or near-silent in its opening excerpt, `audition_samples` will mark it as `status: "silent"` and suggest choosing another candidate.
 - For full Ableton audio capture (not just sample preview), ensure CadenceOSC is connected and the Ableton transport is stopped before running the prompt.
 ```
-```
