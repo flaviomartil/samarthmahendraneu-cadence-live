@@ -92,3 +92,58 @@ Load my chosen plugin onto a new track via load_plugin_or_preset, add EQ Eight a
 - 808 rule: Always set Simpler Voices=1 + Glide Mode=Glide and verify sample fundamental octave
 - Mix target: Leave -6 dBFS headroom on Main pre-limiter; keep <120 Hz mono-compatible
 ```
+
+---
+
+## 9. Compare MIDI Octaves
+
+```text
+Check whether the bass clip in the chorus sits too high or low. Use
+critique_midi_clip and compare its register options in context. Explain the
+recommended octave shift and leave the clip alone until I choose. Keep the
+notes' pitch classes, voicing, timing, and velocities when shifting the phrase.
+```
+
+To apply a chosen octave, ask Cadence to use `edit_midi_clip` with
+`octave_shift` on the existing clip. An octave up is `1` and an octave down
+is `-1`. For a new pitched part with an open register, ask for
+`fit_register: true`.
+
+---
+
+## 10. Audition Instruments on One MIDI Phrase
+
+```text
+Find the Lead track's chorus clip. Audition two or three available instrument
+sounds on that exact phrase at the same octave. Explain how their attack, body,
+and tail differ. Tell me which fits the lead and wait for my choice before
+loading anything on the Lead track.
+```
+
+Cadence uses `list_browser_presets` to find exact preset names and
+`audition_instrument_candidates` to make level-matched previews. Each candidate
+has a `name` and can include a category such as `native` or `instruments`.
+When ready to commit a Browser preset, use `load_plugin_or_preset` with the
+chosen name and `exact: true`.
+
+Instrument auditions need connected CadenceOSC, the native audio tap on macOS
+or Windows, and stopped Ableton transport before the audition starts.
+
+---
+
+## 11. Compare Samples Before Loading
+
+```text
+Find three short snare samples for this beat. Search for auditionable files and
+compare their attack, body, and tail with audition_samples. Recommend a sample
+that leaves room for the kick. Run this as a preview only and wait for me to
+pick a file before changing the set.
+```
+
+Use `search_samples` with `auditionable_only: true` to find WAV and PCM AIFF
+candidates. `audition_samples` compares short file excerpts without launching
+Ableton's native audio capture. Audio-capable models receive the labeled
+preview and other models can use the measured dynamics and spectrum. If a
+sample is silent or cannot be decoded, try a different candidate. After
+choosing, ask Cadence to load the winning file into Simpler or map it to the
+intended Drum Rack pad.
